@@ -21,7 +21,7 @@ struct ContentView: View {
             Divider()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 32) { // 섹션 사이
                     presetSection
                     correctionSection
                     displaySection
@@ -111,7 +111,7 @@ struct ContentView: View {
                 .disabled(controller.presets.isEmpty)
 
                 Button { showingSavePreset = true } label: {
-                    Label("현재 값 저장…", systemImage: "square.and.arrow.down")
+                    Label("저장…", systemImage: "square.and.arrow.down")
                 }
                 .fixedSize()
 
@@ -155,6 +155,7 @@ struct ContentView: View {
                     .controlSize(.small)
             }
             Text("형태").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.top, 6)
             SliderRow(title: "얼굴 크기", hint: "이목구비를 포함한 얼굴 전체를 축소(−)하거나 확대(+)합니다.",
                       value: $controller.settings.params.faceSize)
             SliderRow(title: "얼굴 폭", hint: "볼과 턱의 윤곽을 좁히거나(−) 넓힙니다(+).",
@@ -175,7 +176,7 @@ struct ContentView: View {
                       value: $controller.settings.params.mouthSize)
 
             Text("피부").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                .padding(.top, 4)
+                .padding(.top, 16)
             SliderRow(title: "피부 보정", hint: "눈·눈썹·입술을 제외한 얼굴 피부의 잡티와 모공을 정돈합니다.",
                       value: $controller.settings.params.skinSmooth, range: 0...1)
             SliderRow(title: "밝기", hint: "얼굴 피부를 어둡게(−) 또는 밝게(+) 조정합니다.",
@@ -186,15 +187,19 @@ struct ContentView: View {
                       value: $controller.settings.params.skinRedness)
 
             Text("부위 색").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                .padding(.top, 4)
+                .padding(.top, 16)
             SliderRow(title: "입술 색", hint: "입술 본래의 색을 연하게(−) 또는 진하게(+) 조정합니다. 입안과 치아는 제외됩니다.",
                       value: $controller.settings.params.lipColor)
             SliderRow(title: "눈 밝기", hint: "눈동자와 흰자위를 어둡게(−) 또는 밝고 또렷하게(+) 조정합니다.",
                       value: $controller.settings.params.eyeBrightness)
-            Button { controller.resetCorrection() } label: {
-                Label("슬라이더 초기화", systemImage: "arrow.counterclockwise")
+            HStack {
+                Spacer()
+                Button { controller.resetCorrection() } label: {
+                    Label("슬라이더 초기화", systemImage: "arrow.counterclockwise")
+                }
+                .controlSize(.small)
             }
-            .controlSize(.small)
+            .padding(.top, 4)
         }
     }
 
@@ -216,7 +221,7 @@ struct ContentView: View {
 
     private var developerSection: some View {
         DisclosureGroup(isExpanded: $showingDeveloper) {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 24) {
                 Toggle("랜드마크 점 표시", isOn: $controller.showLandmarks)
                 measurementOptionsSection
                 MetricsPanel(controller: controller)

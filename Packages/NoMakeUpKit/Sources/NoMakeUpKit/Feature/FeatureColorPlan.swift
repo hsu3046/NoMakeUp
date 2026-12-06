@@ -90,16 +90,27 @@ extension FeatureColorPlan {
 }
 
 public enum FeatureColor {
-    /// 입술: YCbCr 의 두 색차를 같은 배율로 키우거나 줄인다 → 색상(Cb:Cr 비)은 본인 입술 그대로, 채도만.
-    /// 양수면 아주 조금 짙게. (처음엔 Cb·Cr 배율이 달랐고 Cr 에 상수를 더해 분홍·자주 쪽으로 돌았다.)
+    /// 입술: 색상(YCbCr 색차 각도)은 본인 입술 그대로 두고
+    ///  + (진하게): 주로 어둡게 (Y −12%), 채도는 바이브런스처럼 — 옅은 입술만 올리고 이미 진한 입술은 거의 그대로
+    ///  − (연하게): 채도를 절반까지 줄이고 조금 밝게
+    /// 채도만 올리면 이미 채도가 높은 입술이 형광 주황으로 떠 보였다 (사용자 피드백 2회).
     public static func lip(_ rgb: SIMD3<Float>, mask m: Float, amount s: Float) -> SIMD3<Float> {
         let c = simd_max(rgb, .zero)
         let k = s * m
         let y0 = simd_dot(c, SIMD3(0.299, 0.587, 0.114))
-        let gain = 1 + 0.5 * k
-        let cb = (c.z - y0) * 0.564 * gain
-        let cr = (c.x - y0) * 0.713 * gain
-        return fromYCbCr(y0 * (1 - 0.03 * k), cb, cr)
+        let cb0 = (c.z - y0) * 0.564
+        let cr0 = (c.x - y0) * 0.713
+        let gain: Float
+        let y: Float
+        if k > 0 {
+            let chroma = (cb0 * cb0 + cr0 * cr0).squareRoot()
+            gain = 1 + 0.35 * k * max(0, 1 - chroma / 0.25)
+            y = y0 * (1 - 0.12 * k)
+        } else {
+            gain = 1 + 0.5 * k
+            y = y0 * (1 - 0.04 * k)
+        }
+        return fromYCbCr(y, cb0 * gain, cr0 * gain)
     }
 
     /// 눈: 감마로 밝게/어둡게 (검정 동공·흰자 끝은 그대로, 중간 밝기가 움직인다).

@@ -58,7 +58,18 @@ struct FeatureColorPlanTests {
     func colorDirection() {
         let lip = SIMD3<Float>(0.70, 0.40, 0.40)
         func chroma(_ c: SIMD3<Float>) -> Float { simd_reduce_max(c) - simd_reduce_min(c) }
-        #expect(chroma(FeatureColor.lip(lip, mask: 1, amount: 1)) > chroma(lip) + 0.05)
+        func luma(_ c: SIMD3<Float>) -> Float { simd_dot(c, SIMD3(0.299, 0.587, 0.114)) }
+        func ycc(_ c: SIMD3<Float>) -> Float {
+            let y = luma(c)
+            return simd_length(SIMD2((c.z - y) * 0.564, (c.x - y) * 0.713))
+        }
+        // + 는 주로 어둡게. 채도는 바이브런스 — 옅은 입술은 크게, 이미 진한 입술은 조금만 오른다 (형광 방지)
+        #expect(luma(FeatureColor.lip(lip, mask: 1, amount: 1)) < luma(lip) * 0.9)
+        let pale = SIMD3<Float>(0.62, 0.50, 0.50), vivid = SIMD3<Float>(0.85, 0.35, 0.30)
+        let paleGain = ycc(FeatureColor.lip(pale, mask: 1, amount: 1)) / ycc(pale)
+        let vividGain = ycc(FeatureColor.lip(vivid, mask: 1, amount: 1)) / ycc(vivid)
+        #expect(paleGain > 1.2)
+        #expect(vividGain < 1.08, "이미 진한 입술의 채도 배율 \(vividGain)")
         #expect(chroma(FeatureColor.lip(lip, mask: 1, amount: -1)) < chroma(lip) - 0.05)
         // 색상은 그대로 (YCbCr 색차 각도) — 진하게 해도 분홍·주황으로 돌지 않는다
         func hue(_ c: SIMD3<Float>) -> Float {

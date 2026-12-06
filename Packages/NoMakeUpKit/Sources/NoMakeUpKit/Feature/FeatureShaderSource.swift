@@ -42,10 +42,18 @@ enum FeatureShaderSource {
         float3 c = max(rgb, 0.0);
         float k = s * m;
         float y0 = dot(c, float3(0.299, 0.587, 0.114));
-        float gain = 1.0 + 0.5 * k;                 // 두 색차 같은 배율 → 색상 유지, 채도만
-        float cb = (c.b - y0) * 0.564 * gain;
-        float cr = (c.r - y0) * 0.713 * gain;
-        return featureFromYCbCr(y0 * (1.0 - 0.03 * k), cb, cr);
+        float cb0 = (c.b - y0) * 0.564;
+        float cr0 = (c.r - y0) * 0.713;
+        float gain;                                 // 두 색차 같은 배율 → 색상 유지
+        float y;
+        if (k > 0.0) {                              // 진하게: 주로 어둡게 + 바이브런스 채도
+            gain = 1.0 + 0.35 * k * max(0.0, 1.0 - length(float2(cb0, cr0)) / 0.25);
+            y = y0 * (1.0 - 0.12 * k);
+        } else {                                    // 연하게: 채도 줄이고 조금 밝게
+            gain = 1.0 + 0.5 * k;
+            y = y0 * (1.0 - 0.04 * k);
+        }
+        return featureFromYCbCr(y, cb0 * gain, cr0 * gain);
     }
 
     static float3 eyeColor(float3 rgb, float m, float s) {
