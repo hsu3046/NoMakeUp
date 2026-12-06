@@ -1,7 +1,7 @@
 # NoMakeUp — 설계 문서
 
-**상태**: 초안 (2026-12-06) · 구현 전 · 성능 수치는 전부 목표치이며 아직 측정하지 않았다
-**관련 문서**: [DECISIONS.md](DECISIONS.md) (결정 근거와 조사 출처)
+**상태**: Phase 0 진행 중 (2026-12-06) · 미리보기 앱·측정 도구 구현됨 · 실제 얼굴 측정 전
+**관련 문서**: [DECISIONS.md](DECISIONS.md) (결정 근거와 조사 출처) · [SETUP.md](SETUP.md) (빌드·측정 방법) · [PHASE0.md](PHASE0.md) (측정 기록)
 
 ---
 
@@ -139,7 +139,9 @@ NoMakeUp/
 | yaw·pitch | 고개 돌림 정도 |
 | 신뢰도 | 0 ~ 1. 얼굴 소실·가림 판정에 사용 |
 
-Vision 의 얼굴 영역은 `faceContour`, `leftEye`, `rightEye`, `leftPupil`, `rightPupil`, `nose`, `noseCrest`, `medianLine`, `outerLips` 등으로 나오며 (Apple 문서 확인), 리그의 모든 필드를 채울 수 있다.
+Vision 의 얼굴 영역은 `faceContour`, `leftEye`, `rightEye`, `leftPupil`, `rightPupil`, `nose`, `noseCrest`, `medianLine`, `outerLips` 등으로 나오며 (Apple 문서 확인), 리그의 모든 필드를 채울 수 있다. Revision 3 의 76점 배치를 쓴다 (SDK 헤더 확인).
+
+좌표 규칙: 패키지 안의 모든 좌표는 **픽셀, 원점 왼쪽 위, y 아래, 픽셀 중심 = (i + 0.5, j + 0.5)** 다. Vision(원점 왼쪽 아래)에서 온 값은 `VisionLandmarkProvider` 에서 한 번만 변환한다. 리그의 왼쪽·오른쪽은 Vision 의 left/right 명명과 무관하게 화면 x 좌표로 정한다.
 
 ### 4.2 변형 방식
 
@@ -158,7 +160,7 @@ Vision 의 얼굴 영역은 `faceContour`, `leftEye`, `rightEye`, `leftPupil`, `
 - **눈 크기**: 각 눈 중심에 국소 확대 하나씩.
 - **코 폭**: 좌·우 콧볼에서 중심선 쪽으로 국소 이동.
 
-셰이더는 출력 픽셀마다 "이 픽셀은 원본의 어디에서 가져오는가"를 연산 목록을 차례로 적용해 구한다 (역방향 매핑). 얼굴 경계 상자 밖 픽셀은 계산 없이 원본을 그대로 쓴다.
+셰이더는 출력 픽셀마다 "이 픽셀은 원본의 어디에서 가져오는가"를 구한다 (역방향 매핑). 확대·축소 연산을 먼저 차례로 적용하고, 이동 연산들은 "가중 평균 방향 × 가장 가까운 연산의 감쇠" 하나로 합쳐 적용한다 (D-008 — 단순 합은 촘촘한 윤곽 연산이 겹치는 곳에서 영상을 크게 압축했다). 모든 연산의 영향 원을 감싸는 사각형 밖 픽셀은 계산 없이 원본을 그대로 쓴다.
 
 **자연스러움을 지키는 장치**
 

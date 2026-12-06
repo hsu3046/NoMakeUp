@@ -1,0 +1,19 @@
+# Xcode (project.yml → xcodegen 으로 생성)
+NoMakeUp.xcodeproj/
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+
+# SwiftPM
+.build/
+.swiftpm/
+
+# 개인 서명 설정 (Support/Signing.xcconfig 가 있으면 읽는다)
+Support/Signing.local.xcconfig
+
+# 얼굴이 담긴 측정용 영상은 저장소에 올리지 않는다
+samples/
+*.mov
+*.mp4

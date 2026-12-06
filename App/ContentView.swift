@@ -1,0 +1,258 @@
+// 미리보기 + 조절 패널 + 측정 HUD.
+
+import AppKit
+import NoMakeUpKit
+import SwiftUI
+
+struct ContentView: View {
+    @Bindable var controller: PreviewController
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack {
+                PreviewView(controller: controller, mirrored: controller.mirrorPreview)
+                statusOverlay
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    correctionSection
+                    displaySection
+                    measurementOptionsSection
+                    MetricsPanel(controller: controller)
+                }
+                .padding(16)
+            }
+            .frame(width: 360)
+        }
+    }
+
+    // MARK: 상태 안내
+
+    @ViewBuilder
+    private var statusOverlay: some View {
+        switch controller.status {
+        case .idle, .requestingPermission:
+            messageCard("카메라 권한을 확인하는 중입니다", detail: "권한 창이 떠 있으면 허용해 주세요.")
+        case .denied:
+            messageCard("카메라 권한이 없습니다",
+                        detail: "시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 NoMakeUp 을 켠 뒤 다시 시도하세요.") {
+                Button("시스템 설정 열기") { controller.openCameraPrivacySettings() }
+                Button("다시 시도") { Task { await controller.start() } }
+            }
+        case .noCamera:
+            messageCard("카메라를 찾지 못했습니다", detail: "카메라를 연결한 뒤 다시 시도하세요.") {
+                Button("다시 시도") { Task { await controller.start() } }
+            }
+        case .failed(let message):
+            messageCard("처리 중 오류가 났습니다", detail: message) {
+                Button("다시 시도") { Task { await controller.start() } }
+            }
+        case .running:
+            if let rate = controller.metrics?.faceRate, rate < 0.05, (controller.metrics?.frames ?? 0) > 30 {
+                Text("얼굴을 찾지 못했습니다 — 화면 가운데에 얼굴을 맞춰 주세요")
+                    .font(.callout)
+                    .padding(8)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 16)
+            }
+        }
+    }
+
+    private func messageCard<Actions: View>(_ title: String, detail: String,
+                                            @ViewBuilder actions: () -> Actions = { EmptyView() }) -> some View {
+        VStack(spacing: 10) {
+            Text(title).font(.headline)
+            Text(detail).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            HStack { actions() }
+        }
+        .padding(20)
+        .frame(maxWidth: 420)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: 조절
+
+    private var correctionSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("보정").font(.headline)
+                Spacer()
+                Toggle("켜기", isOn: $controller.settings.correctionEnabled)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+            SliderRow(title: "얼굴 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.faceWidth)
+            SliderRow(title: "눈 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.eyeSize)
+            Button("슬라이더 초기화") { controller.resetCorrection() }
+                .controlSize(.small)
+        }
+    }
+
+    private var displaySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("표시").font(.headline)
+            Toggle("좌우 반전 (미리보기만)", isOn: $controller.mirrorPreview)
+            Toggle("랜드마크 점 표시", isOn: $controller.showLandmarks)
+            if controller.devices.count > 1 {
+                Picker("카메라", selection: Binding(
+                    get: { controller.selectedDeviceID ?? "" },
+                    set: { controller.selectDevice($0) })) {
+                    ForEach(controller.devices) { Text($0.name).tag($0.id) }
+                }
+            }
+        }
+    }
+
+    private var measurementOptionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("측정 옵션").font(.headline)
+            Picker("얼굴 찾기", selection: $controller.settings.redetectInterval) {
+                Text("매 프레임").tag(1)
+                Text("5프레임마다").tag(5)
+                Text("15프레임마다").tag(15)
+            }
+            Picker("랜드마크", selection: $controller.settings.landmarkEveryNFrames) {
+                Text("매 프레임").tag(1)
+                Text("2프레임마다").tag(2)
+            }
+            Toggle("평활 (One-Euro)", isOn: $controller.settings.smoothingEnabled)
+            if controller.settings.smoothingEnabled {
+                LabeledSlider(title: "정지 차단 주파수", value: $controller.settings.smoothing.minCutoff,
+                              range: 0.1...5, format: "%.1f Hz")
+                LabeledSlider(title: "속도 계수 (beta)", value: $controller.settings.smoothing.beta,
+                              range: 0...6, format: "%.1f")
+            }
+            Text("옵션을 바꾼 뒤에는 아래 '측정 초기화' 로 이전 수치를 비우세요.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// -100 ~ 100 표시, 내부 값 -1 ~ 1.
+private struct SliderRow: View {
+    let title: String
+    let hint: String
+    @Binding var value: Float
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(Int((value * 100).rounded()))").monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { Double(value) }, set: { value = Float($0) }), in: -1...1)
+            Text(hint).font(.caption2).foregroundStyle(.tertiary)
+        }
+    }
+}
+
+private struct LabeledSlider: View {
+    let title: String
+    @Binding var value: Float
+    let range: ClosedRange<Double>
+    let format: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).font(.callout)
+                Spacer()
+                Text(String(format: format, value)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { Double(value) }, set: { value = Float($0) }), in: range)
+        }
+    }
+}
+
+// MARK: - 측정 HUD
+
+private struct MetricsPanel: View {
+    let controller: PreviewController
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("측정").font(.headline)
+                Spacer()
+                Text(controller.buildConfiguration).font(.caption).foregroundStyle(.secondary)
+            }
+            if let m = controller.metrics {
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                    GridRow {
+                        Text("").gridColumnAlignment(.leading)
+                        Text("p50").foregroundStyle(.secondary)
+                        Text("p95").foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
+                    timingRow("랜드마크", m.landmark, target: 10, limit: 20)
+                    timingRow("평활·리그", m.rig, target: nil, limit: nil)
+                    timingRow("변형 GPU", m.gpu, target: 2, limit: 5)
+                    timingRow("프레임 전체", m.total, target: 16, limit: 33)
+                    timingRow("캡처→출력", m.latency, target: nil, limit: nil)
+                }
+                .font(.callout.monospacedDigit())
+
+                Divider()
+                valueRow("떨림 (원시)", m.jitterRawPercent.map { String(format: "%.3f%%", $0) },
+                         color: nil)
+                valueRow("떨림 (평활 후)", m.jitterSmoothedPercent.map { String(format: "%.3f%%", $0) },
+                         color: m.jitterSmoothedPercent.map { grade($0, target: 0.3, limit: 0.6) })
+                valueRow("얼굴 검출률", m.faceRate.map { String(format: "%.0f%%", $0 * 100) }, color: nil)
+                valueRow("fps · 폐기", "\(m.fps.map { String(format: "%.1f", $0) } ?? "-") · \(m.droppedFrames)",
+                         color: m.droppedFrames > 0 ? .orange : nil)
+                Text("떨림은 얼굴을 가만히 둔 상태에서 봐야 의미가 있습니다 (눈 사이 거리 대비 %).")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("측정 중…").foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("측정 초기화") { controller.resetMetrics() }
+                Button("측정값 복사") { copyReport() }
+                    .disabled(controller.metrics == nil)
+            }
+            .controlSize(.small)
+        }
+    }
+
+    private func timingRow(_ name: String, _ p: Percentiles?, target: Double?, limit: Double?) -> some View {
+        GridRow {
+            Text(name)
+            Text(p.map { String(format: "%.2f", $0.p50) } ?? "-")
+            Text(p.map { String(format: "%.2f", $0.p95) } ?? "-")
+                .foregroundStyle(p.flatMap { value in
+                    target.flatMap { t in limit.map { l in grade(value.p95, target: t, limit: l) } }
+                } ?? .primary)
+        }
+    }
+
+    private func valueRow(_ name: String, _ value: String?, color: Color?) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            Text(value ?? "-").monospacedDigit().foregroundStyle(color ?? .primary)
+        }
+        .font(.callout)
+    }
+
+    private func grade(_ value: Double, target: Double, limit: Double) -> Color {
+        value <= target ? .green : (value <= limit ? .orange : .red)
+    }
+
+    private func copyReport() {
+        guard let m = controller.metrics else { return }
+        let s = controller.settings
+        let title = String(
+            format: "NoMakeUp 측정 (%@) — 얼굴 찾기 %d프레임마다 · 랜드마크 %d프레임마다 · 평활 %@ (%.1fHz, beta %.1f) · 얼굴 폭 %d · 눈 %d",
+            controller.buildConfiguration, s.redetectInterval, s.landmarkEveryNFrames,
+            s.smoothingEnabled ? "켬" : "끔", s.smoothing.minCutoff, s.smoothing.beta,
+            Int(s.params.faceWidth * 100), Int(s.params.eyeSize * 100))
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(m.report(title: title), forType: .string)
+    }
+}

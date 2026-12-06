@@ -1,0 +1,205 @@
+// 카메라·파이프라인을 묶고 결과를 미리보기와 HUD 로 넘긴다.
+//
+// 스레드: 프레임 처리는 CameraSource.queue (직렬) 에서만 돈다.
+// 화면 갱신은 메인 스레드로 넘기되, 측정 수치(@Observable)는 0.5초마다만 바꿔 SwiftUI 재계산을 줄인다.
+// 미리보기 프레임·랜드마크는 관찰 대상이 아닌 경로(PreviewSink)로 직접 넘긴다.
+
+import AVFoundation
+import AppKit
+import CoreMedia
+import NoMakeUpKit
+import Observation
+
+@MainActor
+protocol PreviewSink: AnyObject {
+    func display(_ pixelBuffer: CVPixelBuffer, landmarks: [Vec2])
+}
+
+/// Sendable 이 아닌 값(CVPixelBuffer 등)을 메인 큐로 넘길 때만 쓴다. 넘긴 뒤 보낸 쪽은 다시 만지지 않는다.
+struct UncheckedBox<T>: @unchecked Sendable {
+    let value: T
+}
+
+@MainActor
+@Observable
+final class PreviewController {
+    enum Status: Equatable {
+        case idle
+        case requestingPermission
+        case denied
+        case noCamera
+        case running
+        case failed(String)
+    }
+
+    var status: Status = .idle
+    var metrics: MetricsSnapshot?
+    var devices: [CameraDeviceInfo] = []
+    var selectedDeviceID: String?
+
+    /// 보정 설정. 바뀌면 파이프라인에 바로 반영한다 (다른 객체에 대입하므로 didSet 재진입 없음).
+    var settings = PipelineSettings() {
+        didSet { pipeline?.settings = settings }
+    }
+    var mirrorPreview = true
+    var showLandmarks = false
+
+    @ObservationIgnored weak var sink: PreviewSink?
+    @ObservationIgnored private var camera: CameraSource?
+    @ObservationIgnored private var pipeline: FacePipeline?
+
+    var buildConfiguration: String {
+        #if DEBUG
+        "Debug — 수치 신뢰 불가"
+        #else
+        "Release"
+        #endif
+    }
+
+    func start() async {
+        guard status == .idle || status == .denied || status == .noCamera || isFailed else { return }
+        switch CameraSource.authorizationStatus {
+        case .authorized:
+            break
+        case .notDetermined:
+            status = .requestingPermission
+            guard await CameraSource.requestAccess() else {
+                status = .denied
+                return
+            }
+        default:
+            status = .denied
+            return
+        }
+
+        devices = CameraSource.availableDevices()
+        guard !devices.isEmpty else {
+            status = .noCamera
+            return
+        }
+        if selectedDeviceID == nil || !devices.contains(where: { $0.id == selectedDeviceID }) {
+            selectedDeviceID = devices.first?.id
+        }
+
+        do {
+            let pipeline = try self.pipeline ?? FacePipeline()
+            pipeline.settings = settings
+            self.pipeline = pipeline
+
+            let camera = self.camera ?? CameraSource()
+            try camera.configure(deviceID: selectedDeviceID)
+            self.camera = camera
+
+            let forwarder = FrameForwarder(controller: self)
+            camera.onDrop = { pipeline.metrics.recordDrop() } // 캡처 큐에서 불린다
+            camera.onFrame = { sampleBuffer in
+                // 캡처 큐 (직렬)
+                guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+                let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+                do {
+                    let result = try pipeline.process(pixelBuffer, time: pts)
+                    let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+                    pipeline.metrics.recordLatency(ms: (now - pts) * 1000)
+                    forwarder.deliver(result, snapshot: pipeline.metrics.snapshotIfDue(now: pts))
+                } catch {
+                    forwarder.fail(error)
+                }
+            }
+            camera.start()
+            status = .running
+        } catch {
+            status = .failed(String(describing: error))
+        }
+    }
+
+    private var isFailed: Bool {
+        if case .failed = status { return true }
+        return false
+    }
+
+    func selectDevice(_ id: String) {
+        guard id != selectedDeviceID, let camera else { return }
+        selectedDeviceID = id
+        do {
+            try camera.configure(deviceID: id)
+            resetMetrics()
+        } catch {
+            status = .failed(String(describing: error))
+        }
+    }
+
+    /// 측정값만 비운다 (평활·추적 상태는 유지). 처리 큐에서 실행한다.
+    func resetMetrics() {
+        guard let camera, let pipeline else { return }
+        camera.queue.async { pipeline.metrics.reset() }
+        metrics = nil
+    }
+
+    func resetCorrection() {
+        settings.params = BeautyParams()
+    }
+
+    func openCameraPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: 처리 큐 → 메인
+
+    fileprivate func didProduce(_ result: FrameResult, snapshot: MetricsSnapshot?) {
+        sink?.display(result.output, landmarks: showLandmarks ? result.landmarks : [])
+        if let snapshot { metrics = snapshot }
+    }
+
+    fileprivate func didFail(_ error: Error) {
+        status = .failed(String(describing: error))
+        camera?.stop()
+    }
+}
+
+/// 캡처 큐에서 만든 결과를 메인 스레드의 컨트롤러로 넘긴다.
+private final class FrameForwarder: @unchecked Sendable {
+    // 메인 큐 클로저 안에서만 읽는다
+    private weak var controller: PreviewController?
+    private let failed = Atomic(false)
+
+    init(controller: PreviewController) {
+        self.controller = controller
+    }
+
+    func deliver(_ result: FrameResult, snapshot: MetricsSnapshot?) {
+        let box = UncheckedBox(value: result)
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                controller?.didProduce(box.value, snapshot: snapshot)
+            }
+        }
+    }
+
+    func fail(_ error: Error) {
+        guard !failed.swap(true) else { return } // 같은 오류를 프레임마다 올리지 않는다
+        let box = UncheckedBox(value: error)
+        DispatchQueue.main.async { [self] in
+            MainActor.assumeIsolated {
+                controller?.didFail(box.value)
+            }
+        }
+    }
+}
+
+/// 아주 작은 잠금 기반 원자 값.
+private final class Atomic<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) { self.value = value }
+
+    func swap(_ newValue: Value) -> Value {
+        lock.withLock {
+            let old = value
+            value = newValue
+            return old
+        }
+    }
+}

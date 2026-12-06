@@ -1,0 +1,59 @@
+# NoMakeUp — XcodeGen 프로젝트 정의. `xcodegen generate` 로 NoMakeUp.xcodeproj 를 만든다 (프로젝트 파일은 커밋하지 않음).
+name: NoMakeUp
+options:
+  bundleIdPrefix: space.knowai
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+packages:
+  NoMakeUpKit:
+    path: Packages/NoMakeUpKit
+targets:
+  NoMakeUp:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+    dependencies:
+      - package: NoMakeUpKit
+        product: NoMakeUpKit
+    # 서명: 기본 ad-hoc, 개인 팀은 Support/Signing.local.xcconfig (커밋 안 함) 로 덮어쓴다
+    configFiles:
+      Debug: Support/Signing.xcconfig
+      Release: Support/Signing.xcconfig
+    info:
+      path: Support/Info.plist
+      properties:
+        CFBundleDisplayName: NoMakeUp
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.video
+        NSHumanReadableCopyright: "© 2026 AIB Inc. (https://www.aib.vote) · GPL-3.0"
+        NSCameraUsageDescription: "카메라 영상에서 얼굴 형태를 보정해 미리 보여 줍니다. 영상은 이 Mac 밖으로 보내거나 저장하지 않습니다."
+    entitlements:
+      path: Support/NoMakeUp.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.device.camera: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: space.knowai.nomakeup
+        MARKETING_VERSION: 0.0.1
+        CURRENT_PROJECT_VERSION: 1
+        ENABLE_HARDENED_RUNTIME: NO
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: NO
+schemes:
+  NoMakeUp:
+    build:
+      targets:
+        NoMakeUp: all
+    # Phase 0 는 성능 측정이 목적이라 Run 도 Release 로 돈다 (Debug 수치는 믿을 수 없다)
+    run:
+      config: Release
+    archive:
+      config: Release

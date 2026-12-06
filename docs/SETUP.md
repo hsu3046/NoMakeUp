@@ -1,0 +1,87 @@
+# NoMakeUp — 개발 환경과 Phase 0 측정 방법
+
+## 준비물
+
+- Apple Silicon Mac, macOS 15 이상 (개발 기기: M1 Pro, macOS 27.2.1)
+- Xcode 27 이상, XcodeGen (`brew install xcodegen`)
+- (선택) 개발 팀 서명: `Support/Signing.local.xcconfig.example` 을 `Support/Signing.local.xcconfig` 로 복사하고 팀 ID 를 넣는다.
+  ad-hoc 서명이면 빌드할 때마다 카메라 권한을 다시 묻는다.
+
+## 빌드와 실행
+
+```bash
+xcodegen generate
+```
+
+```bash
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH xcodebuild -project NoMakeUp.xcodeproj -scheme NoMakeUp -configuration Release -derivedDataPath build/DerivedData build
+```
+
+```bash
+open build/DerivedData/Build/Products/Release/NoMakeUp.app
+```
+
+- **성능 수치는 Release 빌드에서만 믿는다.** Debug 는 직접 작성한 Swift 루프만 수십 배 느려져 병목을 잘못 짚게 된다. Xcode 의 Run 도 이 프로젝트에서는 Release 로 설정해 두었다 (`project.yml` 의 scheme). HUD 오른쪽 위에 빌드 종류가 표시된다.
+- `PATH` 를 앞에 두는 이유: MacPorts/Homebrew 의 rsync 가 PATH 앞에 있으면 Xcode 의 일부 단계가 실패한다 (현재 빌드에는 영향 없음, 아카이브 시 필요).
+
+## 테스트
+
+```bash
+cd Packages/NoMakeUpKit && swift test
+```
+
+| 테스트 | 지키는 것 |
+|---|---|
+| 얼굴 리그 | 축·눈 사이 거리·턱 끝, 윤곽 순서, roll, yaw 추정 |
+| 변형 계획 | 슬라이더 0 이면 연산 없음, 좁히기 방향, 턱 끝 고정, 고개 돌림 시 꺼짐 |
+| 변형 수식 | 영향 범위 밖 정확히 항등, 슬라이더 극단값에서도 국소 압축 3배 이내 (행렬식 > 0.3) |
+| Metal 골든 | 연산 없음 = 원본과 픽셀 동일, GPU 출력 = CPU 기준 구현 ±2 단계 |
+| 평활 | 정지 잡음 75% 이상 감소, 등속 이동 지연 3프레임 이동량 이내 |
+
+셰이더(`WarpShaderSource.swift`)와 CPU 기준 구현(`WarpField.swift`)은 같은 수식이어야 한다. 하나만 고치면 골든 테스트가 실패한다.
+
+## Phase 0 측정 절차
+
+### 1. 앱에서 실시간 측정
+
+1. 앱을 실행하고 카메라 권한을 허용한다.
+2. 오른쪽 패널의 "측정 옵션" 을 고르고 **측정 초기화** 를 누른다.
+3. 아래 상황을 각각 10초 이상 유지한 뒤 **측정값 복사** 로 결과를 남긴다.
+
+| 상황 | 보는 수치 |
+|---|---|
+| 얼굴을 가만히 둠 | 떨림 (평활 후), 랜드마크 p95 |
+| 천천히 고개를 좌우로 | 보정이 따라오는지(눈으로), 프레임 전체 p95 |
+| 화면 밖으로 나갔다 들어옴 | 보정이 튀지 않고 서서히 빠지고 들어오는지 |
+
+옵션 조합은 최소 아래 네 가지를 비교한다: 얼굴 찾기 매 프레임 / 5프레임 / 15프레임, 그리고 5프레임 + 랜드마크 2프레임마다.
+
+### 2. 녹화 영상으로 같은 조건 비교
+
+실시간 측정은 매번 조건이 달라진다. 같은 영상으로 설정만 바꿔 비교하려면:
+
+1. QuickTime Player → 파일 → 새로운 동영상 녹화 → FaceTime HD 카메라로 20~30초 녹화 (가만히 10초, 고개 돌리기 10초, 화면 밖 나갔다 들어오기).
+2. `samples/` 폴더에 저장한다 (저장소에 올라가지 않는다).
+3. 실행:
+
+```bash
+cd Packages/NoMakeUpKit && swift run -c release nomakeup-bench ../../samples/face.mov --sweep
+```
+
+얼굴 없이 GPU 변형과 Vision 호출의 바닥 비용만 볼 때:
+
+```bash
+cd Packages/NoMakeUpKit && swift run -c release nomakeup-bench --synthetic
+```
+
+### 3. 통과 기준 (설계 9장)
+
+| 지표 | 목표 | 한계 |
+|---|---|---|
+| 랜드마크 p95 | ≤ 10ms | 20ms |
+| 변형 GPU | ≤ 2ms | 5ms |
+| 프레임 전체 p95 | ≤ 16ms | 33ms |
+| 떨림 (평활 후, 정지) | ≤ 0.3% | 0.6% |
+| 슬라이더 50% | 눈으로 자연스러움 | — |
+
+한계를 넘으면 설계 7장의 순서(얼굴 찾기 생략 → 랜드마크 격 프레임 → 720p → MediaPipe)로 대응한다. 결과는 `docs/PHASE0.md` 에 기록한다.

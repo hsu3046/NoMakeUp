@@ -1,0 +1,203 @@
+// 단계별 시간·떨림·검출률 측정 (설계 7장). 앱 HUD 와 nomakeup-bench 가 같은 수치를 쓴다.
+// 처리 큐 하나에서만 쓴다.
+
+import Foundation
+import os
+import simd
+
+/// 최근 N 개 값의 백분위.
+public struct RollingStat: Sendable {
+    private var values: [Double]
+    private var next = 0
+    private var filled = 0
+
+    public init(capacity: Int = 300) {
+        values = Array(repeating: 0, count: max(1, capacity))
+    }
+
+    public mutating func add(_ value: Double) {
+        values[next] = value
+        next = (next + 1) % values.count
+        filled = min(filled + 1, values.count)
+    }
+
+    public mutating func reset() {
+        next = 0
+        filled = 0
+    }
+
+    public var count: Int { filled }
+
+    public func percentile(_ p: Double) -> Double? {
+        guard filled > 0 else { return nil }
+        let sorted = values[0..<filled].sorted()
+        let index = min(filled - 1, max(0, Int((p * Double(filled - 1)).rounded())))
+        return sorted[index]
+    }
+
+    public var mean: Double? {
+        filled > 0 ? values[0..<filled].reduce(0, +) / Double(filled) : nil
+    }
+}
+
+/// 떨림: 2차 차분 p[t] − 2p[t−1] + p[t−2] 로 고주파 성분만 본다.
+/// 등속 움직임은 0 이 되므로 천천히 움직여도 측정이 크게 흔들리지 않는다.
+/// 백색 잡음 σ(축당)이면 E|Δ²p|² = 12σ² 이므로 σ = sqrt(평균 / 12). 눈 사이 거리 대비 % 로 낸다.
+public struct JitterMeter: Sendable {
+    private var history: [[Vec2]] = []
+    private var stat = RollingStat(capacity: 90)
+
+    public init() {}
+
+    public mutating func add(_ points: [Vec2], iod: Float) {
+        guard iod > 1 else { return }
+        let normalized = points.map { $0 / iod }
+        if let last = history.last, last.count != normalized.count { history.removeAll() }
+        history.append(normalized)
+        if history.count > 3 { history.removeFirst() }
+        guard history.count == 3 else { return }
+        var sum: Float = 0
+        for i in normalized.indices {
+            sum += simd_length_squared(history[2][i] - 2 * history[1][i] + history[0][i])
+        }
+        stat.add(Double(sum / Float(normalized.count)))
+    }
+
+    public mutating func reset() { history.removeAll() }
+
+    /// 눈 사이 거리 대비 % (축당 표준편차 추정).
+    public var percentOfIOD: Double? {
+        stat.mean.map { sqrt($0 / 12) * 100 }
+    }
+}
+
+public struct StageTimings: Sendable {
+    public var landmarkMs: Double = 0
+    /// 평활 + 리그 + 변형 계획 (CPU)
+    public var rigMs: Double = 0
+    public var gpuMs: Double = 0
+    /// 변형 인코딩 ~ GPU 완료 대기 (CPU 시계)
+    public var warpWallMs: Double = 0
+    public var totalMs: Double = 0
+    public var landmarkSkipped = false
+    public var usedDetection = false
+    public var faceFound = false
+}
+
+public struct Percentiles: Sendable {
+    public var p50: Double
+    public var p95: Double
+    public var max: Double
+}
+
+public struct MetricsSnapshot: Sendable {
+    public var frames: Int
+    public var fps: Double?
+    public var landmark: Percentiles?
+    public var rig: Percentiles?
+    public var gpu: Percentiles?
+    public var warpWall: Percentiles?
+    public var total: Percentiles?
+    public var latency: Percentiles?
+    /// 랜드마크를 실제로 돌린 프레임 중 얼굴을 찾은 비율
+    public var faceRate: Double?
+    public var jitterRawPercent: Double?
+    public var jitterSmoothedPercent: Double?
+    public var droppedFrames: Int
+}
+
+public final class MetricsCollector {
+    private var landmark = RollingStat()
+    private var rig = RollingStat()
+    private var gpu = RollingStat()
+    private var warpWall = RollingStat()
+    private var total = RollingStat()
+    private var latency = RollingStat()
+    private var frameTimes = RollingStat(capacity: 60)
+    private var landmarkRuns = 0
+    private var faceHits = 0
+    private var frames = 0
+    private var dropped = 0
+    private var lastFrameTime: Double?
+    private var lastSnapshotTime: Double = 0
+
+    public var jitterRaw = JitterMeter()
+    public var jitterSmoothed = JitterMeter()
+
+    static let signposter = OSSignposter(subsystem: "app.nomakeup", category: "pipeline")
+
+    public init() {}
+
+    public func record(_ t: StageTimings, frameTime: Double) {
+        frames += 1
+        if !t.landmarkSkipped {
+            landmark.add(t.landmarkMs)
+            landmarkRuns += 1
+            if t.faceFound { faceHits += 1 }
+        }
+        rig.add(t.rigMs)
+        gpu.add(t.gpuMs)
+        warpWall.add(t.warpWallMs)
+        total.add(t.totalMs)
+        if let lastFrameTime, frameTime > lastFrameTime { frameTimes.add(frameTime - lastFrameTime) }
+        lastFrameTime = frameTime
+    }
+
+    public func recordLatency(ms: Double) { latency.add(ms) }
+    public func recordDrop() { dropped += 1 }
+
+    public func reset() {
+        self.landmark.reset(); rig.reset(); gpu.reset(); warpWall.reset(); total.reset(); latency.reset()
+        frameTimes.reset()
+        landmarkRuns = 0; faceHits = 0; frames = 0; dropped = 0; lastFrameTime = nil
+        jitterRaw = JitterMeter(); jitterSmoothed = JitterMeter()
+    }
+
+    /// `interval` 초마다 한 번만 스냅숏을 준다 (UI 갱신을 초당 몇 번으로 묶기 위해).
+    public func snapshotIfDue(now: Double, interval: Double = 0.5) -> MetricsSnapshot? {
+        guard now - lastSnapshotTime >= interval || now < lastSnapshotTime else { return nil }
+        lastSnapshotTime = now
+        return snapshot()
+    }
+
+    public func snapshot() -> MetricsSnapshot {
+        func pct(_ s: RollingStat) -> Percentiles? {
+            guard let p50 = s.percentile(0.5), let p95 = s.percentile(0.95), let mx = s.percentile(1) else { return nil }
+            return Percentiles(p50: p50, p95: p95, max: mx)
+        }
+        return MetricsSnapshot(
+            frames: frames,
+            fps: frameTimes.mean.map { 1 / $0 },
+            landmark: pct(landmark), rig: pct(rig), gpu: pct(gpu), warpWall: pct(warpWall),
+            total: pct(total), latency: pct(latency),
+            faceRate: landmarkRuns > 0 ? Double(faceHits) / Double(landmarkRuns) : nil,
+            jitterRawPercent: jitterRaw.percentOfIOD,
+            jitterSmoothedPercent: jitterSmoothed.percentOfIOD,
+            droppedFrames: dropped)
+    }
+}
+
+extension MetricsSnapshot {
+    /// 사람이 읽고 붙여 넣기 좋은 요약 (HUD "복사", bench 출력).
+    public func report(title: String) -> String {
+        func row(_ name: String, _ p: Percentiles?, target: String) -> String {
+            guard let p else { return String(format: "%-18@ -", name as NSString) }
+            return String(format: "%-18@ p50 %6.2f  p95 %6.2f  max %6.2f ms   (목표 %@)",
+                          name as NSString, p.p50, p.p95, p.max, target as NSString)
+        }
+        var lines = [title]
+        lines.append(row("랜드마크", landmark, target: "p95 ≤ 10, 한계 20"))
+        lines.append(row("평활·리그·계획", rig, target: "-"))
+        lines.append(row("변형 GPU", gpu, target: "≤ 2, 한계 5"))
+        lines.append(row("변형 (대기 포함)", warpWall, target: "-"))
+        lines.append(row("프레임 전체", total, target: "p95 ≤ 16, 한계 33"))
+        if latency != nil { lines.append(row("캡처→출력", latency, target: "참고")) }
+        lines.append(String(format: "프레임 %d  ·  fps %@  ·  폐기 %d  ·  얼굴 검출률 %@",
+                            frames, fps.map { String(format: "%.1f", $0) } ?? "-", droppedFrames,
+                            faceRate.map { String(format: "%.1f%%", $0 * 100) } ?? "-"))
+        lines.append(String(format: "떨림 (눈 사이 거리 대비)  원시 %@  ·  평활 후 %@   (목표 ≤ 0.3%%, 한계 0.6%%)",
+                            jitterRawPercent.map { String(format: "%.3f%%", $0) } ?? "-",
+                            jitterSmoothedPercent.map { String(format: "%.3f%%", $0) } ?? "-"))
+        return lines.joined(separator: "\n")
+    }
+}

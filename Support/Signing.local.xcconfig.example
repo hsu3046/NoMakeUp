@@ -1,0 +1,4 @@
+// 이 Mac 전용 서명 설정 예시. Signing.local.xcconfig 로 복사해서 팀 ID 를 넣는다 (커밋하지 않음).
+// Apple Development 인증서로 서명하면 빌드가 바뀌어도 카메라 권한이 유지된다.
+DEVELOPMENT_TEAM = XXXXXXXXXX
+CODE_SIGN_IDENTITY = Apple Development
