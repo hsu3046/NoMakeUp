@@ -1,0 +1,102 @@
+# NoMakeUp — 결정 기록
+
+각 결정의 상태는 **제안**(사용자 승인 전) / **확정** / **폐기** 중 하나다.
+조사 일자: 2026-12-06. 출처 링크는 맨 아래.
+
+---
+
+## D-001. 가상 카메라는 CMIO 카메라 확장으로 만든다 — 제안
+
+- **결정**: Core Media I/O 카메라 확장(시스템 확장)으로 "NoMakeUp Camera" 장치를 제공한다.
+- **이유**: Apple 이 문서화한 현행 방식이고 Xcode 에 전용 템플릿이 있다. 통화 앱마다 플러그인을 만들 필요 없이 카메라를 고르는 모든 앱에서 동작한다.
+- **대안**: 통화 앱별 SDK·플러그인(Zoom Apps 등) — 앱마다 따로 만들어야 하고 Meet 에는 해당 경로가 없다.
+- **확인한 사실**: 활성화는 `OSSystemExtensionRequest.activationRequest`, 앱은 `/Applications` 에 있어야 하고 사용자가 시스템 설정에서 승인해야 한다 (Apple 문서).
+
+## D-002. 얼굴 랜드마크는 Apple Vision 으로 시작하고 교체 가능하게 둔다 — 제안
+
+- **결정**: `DetectFaceLandmarksRequest` 를 쓰되, "얼굴 리그"라는 엔진 중립 구조체 뒤에 둔다.
+- **이유**: 외부 의존성이 없어 가장 빨리 측정까지 갈 수 있다. 얼굴 폭·눈 크기에 필요한 영역(윤곽, 눈, 동공, 코, 중심선)을 모두 제공한다.
+- **대안과 기각 이유**
+
+| 대안 | 장점 | 기각·보류 이유 |
+|---|---|---|
+| MediaPipe Face Landmarker (478점) | 정밀, 눈동자 포함 | 공식 Swift 패키지가 iOS 15 전용(`Package.swift` 확인). Mac 에서는 CoreML 변환과 후처리를 직접 해야 함. **Vision 이 Phase 0 기준 미달이면 채택** |
+| GPUPixel 래핑 | 슬리밍·큰 눈 필터가 이미 있음 | OpenGL 기반(macOS 에서 폐기 예정), 자체 검출기에 묶여 있어 교체가 어렵다는 제3자 분석 |
+
+- **모르는 것**: Vision 의 프레임당 처리 시간과 떨림. 공개 벤치마크를 찾지 못했다. Vision 의 점 개수(76점으로 기억)는 문서 페이지가 열리지 않아 확인하지 못했다. 둘 다 Phase 0 에서 실측한다.
+
+## D-003. 보정 파이프라인은 호스트 앱에서 돌리고 확장은 전달만 한다 — 제안
+
+- **결정**: 호스트 앱이 실제 카메라를 캡처·보정해 확장의 싱크 스트림에 넣는다.
+- **이유**
+  - 공개 샘플(ldenoue/cameraextension)로 검증된 구조다.
+  - 설정이 앱 안에만 있어 앱과 확장 사이의 설정 동기화가 필요 없다.
+  - 미리보기와 송출이 같은 파이프라인을 써서 카메라 세션이 하나다.
+  - 디버깅이 쉽다. 확장은 빌드마다 재설치해야 하고 디버거를 붙이기 번거롭다.
+- **대안**: 확장 안에서 캡처와 보정을 모두 수행. 앱이 꺼져 있어도 동작하는 장점이 있고, macOS 13 이상에서 된다는 개발자 보고가 있다. 다만 Apple 의 공식 확인을 찾지 못했다.
+- **대가**: 호스트 앱이 실행 중이어야 한다. 메뉴바 상주와 로그인 시 자동 실행으로 보완하고, 앱이 꺼져 있으면 확장이 안내 화면을 내보낸다.
+- **되돌릴 수 있는가**: 파이프라인이 `NoMakeUpKit` 패키지에 있으므로 확장 안으로 옮기는 비용은 작다.
+
+## D-004. 변형은 Metal 프래그먼트 셰이더의 역방향 매핑으로 한다 — 제안
+
+- **결정**: 출력 픽셀마다 원본 좌표를 계산하는 1패스 셰이더. 연산은 "국소 이동"과 "국소 확대" 두 가지, 프레임당 20개 안팎.
+- **이유**: 수식이 단순하고 연산마다 영향 반경이 명확해 배경 왜곡을 공간적으로 가둘 수 있다. 1080p 에서 부담이 작을 것으로 예상한다 (미측정).
+- **대안**: 격자 메시를 CPU 에서 움직여 GPU 가 래스터화 — 연산이 아주 많아지면 유리하지만 격자 밀도가 정밀도를 제한한다. 연산 수가 크게 늘면 재검토한다.
+
+## D-005. 최소 macOS 15, Apple Silicon 전용 — 제안
+
+- **이유**: Vision 의 Swift API 와 Swift 6 동시성을 그대로 쓸 수 있다. 개발 기기는 macOS 27.2.1.
+- **대가**: macOS 14 이하 사용자 제외.
+
+## D-006. 성능 판정은 Release 빌드의 단계별 측정으로만 한다 — 확정
+
+- **이유**: Debug 빌드는 직접 작성한 Swift 루프만 수십 배 느려져 병목을 오진한다 (다른 프로젝트에서 겪은 사례). Xcode 의 Run 기본값이 Debug 이므로 SETUP 문서에 명시한다.
+
+## D-007. 개발 중 서명은 Apple Development 인증서 — 제안
+
+- **이유**: ad-hoc 서명은 빌드마다 서명이 바뀌어 카메라 권한을 매번 다시 묻는다. 시스템 확장 권한도 팀 서명이 필요하다.
+
+---
+
+## 조사 요약
+
+### 기존 제품
+
+| 제품 | 확인된 기능 | 얼굴 변형 |
+|---|---|---|
+| Zoom / Meet / Teams 내장 | 피부 보정 | 확인 안 됨 |
+| WarmCam (Mac) | 피부 스무딩, 조명, 배경 흐림 | 언급 없음 |
+| CosmeCam (Mac) | 메이크업, NDI Tools 필요 | 언급 없음 |
+| Filter On Me (Mac/Win) | 얼굴 슬리밍, 턱선, 눈 크기, 월 $7.99 (판매사·제3자 목록 기준) | 있음. "Mac 실시간에는 부적합" 리뷰와 엇갈림 |
+| Streamfog | AR·뷰티 효과 | 슬리밍 언급 없음 |
+
+### 기존 리포 (2026-12-06 `gh api` 조회)
+
+| 리포 | 별 | 최근 푸시 | 라이선스 | 쓸모 |
+|---|---|---|---|---|
+| ldenoue/cameraextension | 90 | 2022-07 | MIT | 소스+싱크 스트림 뼈대, 사용 여부 조회 |
+| noppefoxwolf/CIFilterCam | 20 | 2024-03 | MIT | 필터형 가상 카메라 예제 |
+| Halle/OffcutsCam | 8 | 2022-09 | 없음 | 블로그 3부작 참고 (코드 복사 불가) |
+| pixpark/gpupixel | 2,524 | 2026-09 | Apache-2.0 | 슬리밍·큰 눈 수식 참고 |
+| MetalPetal/MetalPetal | 2,203 | 2024-04 | MIT | Metal 파이프라인 참고 (도입 안 함) |
+| gouthamvgk/facemesh_coreml_tf | 79 | 2022-04 | Apache-2.0 | B안의 모델 변환 출발점 (구버전 468점) |
+| google-ai-edge/mediapipe | 38,038 | 2026-12 | Apache-2.0 | B안의 모델 원본 (478점, 256×256 입력) |
+
+얼굴 변형까지 갖춘 Mac 가상 카메라 오픈소스는 GitHub 검색과 웹 검색에서 찾지 못했다.
+
+### 확장 설치 관련 포럼 보고
+
+- 2026-08: macOS 26.5.2 에서 Developer ID 서명·공증된 카메라 확장 활성화 실패 보고. Apple DTS 는 확장 이름이 번들 ID 와 다를 때 나는 증상이라고 답했고, sysextd 의 "no policy" 로그는 무시해도 되는 잡음이라고 했다. macOS 27 에서의 동작은 그 글에서 확인되지 않았다.
+- 2022-07: 확장 안에서 `AVCaptureDevice` 권한 요청이 macOS 13 에서는 동작(로그인 사용자로 실행), 12.4 에서는 불가(`_cmiodalassistants` 로 실행)라는 개발자 보고. Apple 직원의 답은 없다.
+- 2023-07: 확장이 카메라를 쓰려면 확장의 샌드박스 설정에 카메라 권한과 사용 설명 문자열이 필요했다는 개발자 보고.
+
+---
+
+## 출처
+
+- Apple: [Creating a camera extension with Core Media I/O](https://developer.apple.com/documentation/coremediaio/creating-a-camera-extension-with-core-media-i-o) · [WWDC22 세션](https://developer.apple.com/videos/play/wwdc2022-10022) · [DetectFaceLandmarksRequest](https://developer.apple.com/documentation/vision/detectfacelandmarksrequest) · [Analyzing a selfie and visualizing its content](https://developer.apple.com/documentation/vision/analyzing-a-selfie-and-visualizing-its-content)
+- Apple 포럼: [840312 확장 활성화 실패](https://developer.apple.com/forums/thread/840312) · [708293 확장 안 카메라 접근](https://developer.apple.com/forums/thread/708293) · [733269 확장 사용자 경험](https://developer.apple.com/forums/thread/733269) · [710046 서명 오류](https://developer.apple.com/forums/thread/710046) · [707665 CIFilterCam](https://developer.apple.com/forums/thread/707665)
+- 리포: [ldenoue/cameraextension](https://github.com/ldenoue/cameraextension) · [noppefoxwolf/CIFilterCam](https://github.com/noppefoxwolf/cifiltercam) · [Halle/OffcutsCam](https://www.github.com/Halle/OffcutsCam) · [pixpark/gpupixel](https://www.github.com/pixpark/gpupixel) · [MetalPetal](https://github.com/MetalPetal/MetalPetal) · [gouthamvgk/facemesh_coreml_tf](https://github.com/gouthamvgk/facemesh_coreml_tf)
+- MediaPipe: [Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker)
+- 제품: [WarmCam](https://apps.apple.com/app/id6778601602) · [CosmeCam](https://apps.apple.com/jp/app/cosmecam/id1598762752?l=en-US) · [Filter On Me](https://www.filteronme.com/webcam-filters) · [AlternativeTo: FilterOnMe](https://alternativeto.net/software/filteronme/about) · [Streamfog](https://streamfog.com/beauty/)
+- 글: [DEV Community 리뷰](https://dev.to/rajeshkumaryadavdotcom/developers-can-also-look-better-on-ms-teams-ag3) · [HackerNoon: beauty filters](https://hackernoon.com/beauty-filters-are-a-computer-vision-problem-not-a-makeup-problem) · [Syndicode: face morphing with Metal](https://syndicode.com/blog/computer-vision-on-mobile/) · [TechCrunch: Meet portrait touch-up](https://techcrunch.com/2023/10/19/google-meet-now-lets-you-apply-a-skin-smoothing-effect-with-its-new-portrait-touch-up-mode)
