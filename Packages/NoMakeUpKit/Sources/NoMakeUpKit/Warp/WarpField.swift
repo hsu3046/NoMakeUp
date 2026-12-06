@@ -7,6 +7,7 @@
 //        shift: p = p - f(u)·d
 //   2) move 연산 합성:  p = p - (Σ f_i·d_i / Σ f_i) · max_i f_i
 //   f(u) = (1 - u²)²,  u = |p - c| / 반경  (u ≥ 1 이면 0)
+//        차례로 적용하는 연산은 타원도 된다: u² = (|d|² − (d·stretch)²) / 반경²  (stretch = 0 이면 원)
 //
 // move 합성을 "가중 평균 방향 × 가장 가까운 연산의 감쇠" 로 하는 이유:
 // 단순 합(Σ f_i·d_i)은 윤곽점처럼 촘촘한 연산이 겹치는 가장자리에서 기울기가 연산 수만큼 커져
@@ -38,7 +39,8 @@ public struct WarpField: Sendable {
         var p = x
         for op in sequential {
             let d = p - op.center
-            let r2 = simd_length_squared(d) / (op.radius * op.radius)
+            let along = simd_dot(d, op.stretch)
+            let r2 = (simd_length_squared(d) - along * along) / (op.radius * op.radius)
             guard r2 < 1 else { continue }
             if op.kind == .scale {
                 let k = 1 - 1 / op.vector.x
@@ -70,8 +72,8 @@ public struct WarpField: Sendable {
         var lo = Vec2(repeating: .greatestFiniteMagnitude)
         var hi = Vec2(repeating: -.greatestFiniteMagnitude)
         for op in ops {
-            lo = simd_min(lo, op.center - op.radius)
-            hi = simd_max(hi, op.center + op.radius)
+            lo = simd_min(lo, op.center - op.outerRadius)
+            hi = simd_max(hi, op.center + op.outerRadius)
         }
         return (lo, hi)
     }

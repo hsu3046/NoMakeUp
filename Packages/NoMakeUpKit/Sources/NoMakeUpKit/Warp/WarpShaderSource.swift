@@ -51,7 +51,8 @@ enum WarpShaderSource {
                 float2 c = ops[i].a.xy;
                 float r = ops[i].a.z;
                 float2 d = p - c;
-                float r2 = dot(d, d) / (r * r);
+                float along = dot(d, ops[i].b.zw);           // 타원 (b.zw = stretch, 0 이면 원)
+                float r2 = (dot(d, d) - along * along) / (r * r);
                 if (r2 < 1.0) {
                     float f = (1.0 - r2) * (1.0 - r2);
                     if (ops[i].a.w == 1.0) {          // scale

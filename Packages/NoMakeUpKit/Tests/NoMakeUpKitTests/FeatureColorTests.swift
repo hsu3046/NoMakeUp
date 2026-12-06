@@ -9,7 +9,7 @@ private let eyeMid = Vec2(640, 300)
 private let iod: Float = 200
 private let rig = RigBuilder.build(from: SyntheticFace.landmarks(eyeMid: eyeMid, iod: iod))!
 private let mouthCenter = eyeMid + Vec2(0, 0.85 * iod)
-/// 윗입술 띠 가운데 (바깥 경계·안쪽 경계에서 각각 0.03 iod = 6px, feather 4px 보다 멀다)
+/// 윗입술 띠 가운데 (바깥 경계·안쪽 경계에서 각각 0.03 iod = 6px, 전이 폭의 절반 3.5px 보다 멀다)
 private let upperLip = eyeMid + Vec2(0, 0.78 * iod)
 private let cheek = eyeMid + Vec2(-0.5, 0.5) * iod
 
@@ -35,6 +35,11 @@ struct FeatureColorPlanTests {
         #expect(plan.lipMask(at: upperLip) > 0.99)
         #expect(plan.lipMask(at: mouthCenter) == 0, "입 안쪽(치아)은 빠진다")
         #expect(plan.lipMask(at: cheek) == 0)
+        // 윤곽선 위는 0.5 — 경계가 선으로 끊기지 않고 안팎으로 번진다
+        let top = mouthCenter - Vec2(0, 0.10 * iod)
+        #expect(abs(plan.lipMask(at: top) - 0.5) < 0.05)
+        #expect(plan.lipMask(at: top - Vec2(0, 2)) > 0.05, "윤곽 바로 바깥도 조금 바뀐다")
+        #expect(plan.lipMask(at: top - Vec2(0, 5)) == 0)
         #expect(plan.lipMask(at: rig.leftEye.center) == 0)
         #expect(plan.eyeMask(at: rig.leftEye.center) == 0, "눈 슬라이더 0 이면 눈 영역은 비어 있다")
     }
@@ -55,6 +60,16 @@ struct FeatureColorPlanTests {
         func chroma(_ c: SIMD3<Float>) -> Float { simd_reduce_max(c) - simd_reduce_min(c) }
         #expect(chroma(FeatureColor.lip(lip, mask: 1, amount: 1)) > chroma(lip) + 0.05)
         #expect(chroma(FeatureColor.lip(lip, mask: 1, amount: -1)) < chroma(lip) - 0.05)
+        // 색상은 그대로 (YCbCr 색차 각도) — 진하게 해도 분홍·주황으로 돌지 않는다
+        func hue(_ c: SIMD3<Float>) -> Float {
+            let y = simd_dot(c, SIMD3(0.299, 0.587, 0.114))
+            return atan2((c.x - y) * 0.713, (c.z - y) * 0.564) * 180 / .pi
+        }
+        for sample in [lip, SIMD3<Float>(0.75, 0.50, 0.52), SIMD3<Float>(0.55, 0.30, 0.33)] {
+            for s: Float in [-1, 1] {
+                #expect(abs(hue(FeatureColor.lip(sample, mask: 1, amount: s)) - hue(sample)) < 1.5, "\(sample) \(s)")
+            }
+        }
         // YCbCr 계수 왕복 오차 (1e-4) 만 남는다. 셰이더는 마스크 0.002 이하면 이 연산을 부르지도 않는다
         #expect(simd_reduce_max(simd_abs(FeatureColor.lip(lip, mask: 0, amount: 1) - lip)) < 1e-3)
         let eye = SIMD3<Float>(0.4, 0.4, 0.4)

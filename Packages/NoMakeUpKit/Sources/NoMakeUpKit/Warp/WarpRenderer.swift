@@ -161,7 +161,7 @@ public final class WarpRenderer {
         let moves = field.moves
         var gpuOps = (sequential + moves).map {
             GPUWarpOp(a: SIMD4($0.center.x, $0.center.y, $0.radius, Float($0.kind.rawValue)),
-                      b: SIMD4($0.vector.x, $0.vector.y, 0, 0))
+                      b: SIMD4($0.vector.x, $0.vector.y, $0.stretch.x, $0.stretch.y))
         }
         if gpuOps.isEmpty { gpuOps = [GPUWarpOp(a: .zero, b: .zero)] } // 빈 버퍼는 바인딩할 수 없다
         let bounds = WarpField.bounds(of: ops)

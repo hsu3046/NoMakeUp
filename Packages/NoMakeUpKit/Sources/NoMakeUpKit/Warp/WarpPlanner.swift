@@ -132,8 +132,11 @@ public struct WarpTuning: Sendable, Equatable {
     public var noseWidthRadius: Float = 0.20
     /// 코 길이 ±1 에서 코끝 이동량.
     public var maxNoseLengthMove: Float = 0.05
-    /// 코끝 연산의 반경. 윗입술이 끌려가지 않을 만큼.
+    /// 코끝 연산의 세로 반경. 윗입술이 끌려가지 않을 만큼.
     public var noseLengthRadius: Float = 0.22
+    /// 코끝 연산의 가로 반경 = 콧볼 반폭 × 이 값 (세로 반경 ~ 0.5 iod 로 제한).
+    /// 콧볼이 코끝의 60% 이상 함께 움직이도록 (원이면 콧볼은 8% 만 움직여 코끝만 늘어났다).
+    public var noseLengthWidthRatio: Float = 2.4
     /// 입 폭 ±1 에서 입꼬리 이동량.
     public var maxMouthMove: Float = 0.06
     /// 입꼬리 연산의 영향 반경. 두 입꼬리 연산이 서로 겹치지 않을 만큼.
@@ -165,12 +168,29 @@ public struct WarpOp: Sendable, Equatable {
     public var radius: Float
     /// move·shift: 이동 벡터(픽셀). scale: (배율, 0).
     public var vector: Vec2
+    /// 차례로 적용하는 연산의 타원 영향 범위 (기본 0 = 원).
+    /// 단위 가로축 e 와 가로 반경 rx 에 대해 e·√(1 − (radius/rx)²). 이때 u² = (|d|² − (d·stretch)²) / radius²
+    /// 이라 e 방향 반경은 rx, 수직 방향 반경은 radius 가 된다.
+    public var stretch: Vec2
 
-    public init(kind: Kind, center: Vec2, radius: Float, vector: Vec2) {
+    public init(kind: Kind, center: Vec2, radius: Float, vector: Vec2, stretch: Vec2 = .zero) {
         self.kind = kind
         self.center = center
         self.radius = radius
         self.vector = vector
+        self.stretch = stretch
+    }
+
+    /// 가로축 axis(단위), 가로 반경 rx, 세로 반경 ry 인 타원 shift.
+    public static func ellipticShift(center: Vec2, axis: Vec2, rx: Float, ry: Float, vector: Vec2) -> WarpOp {
+        let rx = max(rx, ry)
+        return WarpOp(kind: .shift, center: center, radius: ry, vector: vector,
+                      stretch: axis * (1 - (ry * ry) / (rx * rx)).squareRoot())
+    }
+
+    /// 영향 범위의 가장 긴 반경 (바깥 사각형 계산용).
+    public var outerRadius: Float {
+        radius / max(1 - simd_length_squared(stretch), 1e-6).squareRoot()
     }
 }
 
@@ -211,8 +231,15 @@ public enum WarpPlanner {
         // 코: 길이(코끝 위아래) → 폭(콧볼 좌우), 모두 shift
         let noseLength = slider(params.noseLength) * tuning.maxNoseLengthMove * iod * gain
         if abs(noseLength) > 0.05 {
-            ops.append(WarpOp(kind: .shift, center: rig.noseTip, radius: tuning.noseLengthRadius * iod,
-                              vector: rig.downAxis * noseLength))
+            // 좌우 중심은 두 콧볼의 가운데 (콧등 선의 끝은 코 가운데라는 보장이 없다), 높이는 코끝.
+            // 가로로 넓은 타원이라 콧볼까지 함께 오르내리고, 세로 반경은 그대로라 윗입술은 거의 그대로다.
+            let alaMid = (rig.noseLeft + rig.noseRight) / 2
+            let center = alaMid + rig.downAxis * simd_dot(rig.noseTip - alaMid, rig.downAxis)
+            let ry = tuning.noseLengthRadius * iod
+            let alaHalf = abs(simd_dot(rig.noseRight - rig.noseLeft, rig.eyeAxis)) / 2
+            let rx = min(max(ry, alaHalf * tuning.noseLengthWidthRatio), 0.5 * iod)
+            ops.append(.ellipticShift(center: center, axis: rig.eyeAxis, rx: rx, ry: ry,
+                                      vector: rig.downAxis * noseLength))
         }
         let alarMove = slider(params.noseWidth) * tuning.maxNoseWidthMove * iod * gain // 양수 = 바깥으로
         if abs(alarMove) > 0.05 {

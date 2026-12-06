@@ -26,8 +26,8 @@ public enum PresetError: Error, Equatable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .emptyName: "이름을 입력하세요."
-        case .nameTooLong(let max): "이름은 \(max)자 이하로 해 주세요."
+        case .emptyName: "이름을 입력해 주십시오."
+        case .nameTooLong(let max): "이름은 \(max)자 이하로 입력해 주십시오."
         }
     }
 }

@@ -184,6 +184,23 @@ struct PlannerTests {
         #expect(simd_distance(short.sourcePoint(for: upperLip), upperLip) < 1)
     }
 
+    @Test("코 길이: 콧등 끝이 한쪽으로 치우쳐도 두 콧볼이 코끝과 함께 비슷하게 움직인다")
+    func noseLengthMovesBothAlae() throws {
+        var raw = SyntheticFace.landmarks(eyeMid: Vec2(640, 300), iod: 200)
+        // 실제 Vision 의 콧등 선은 코 가운데라는 보장이 없다 → 끝을 0.06 iod 옆으로
+        raw.regions[.noseCrest] = raw.regions[.noseCrest]!.map { $0 + Vec2(12, 0) }
+        let rig = try #require(RigBuilder.build(from: raw))
+        let field = WarpField(ops: WarpPlanner.plan(rig: rig, params: BeautyParams(noseLength: -1)))
+        func lift(_ p: Vec2) -> Float { field.sourcePoint(for: p).y - p.y }
+        let tip = lift(rig.noseTip)
+        let left = lift(rig.noseLeft), right = lift(rig.noseRight)
+        #expect(tip > 5)
+        #expect(left > 0.6 * tip && right > 0.6 * tip, "코끝 \(tip) 콧볼 \(left) / \(right)")
+        #expect(min(left, right) / max(left, right) > 0.85, "좌우 콧볼 차이")
+        let upperLip = try #require(rig.mouth).center - Vec2(0, 0.1 * rig.iod)
+        #expect(abs(lift(upperLip)) < 1)
+    }
+
     @Test("입 폭·크기: 입꼬리가 바깥으로, 입이 커진다")
     func mouthWidthAndSize() throws {
         let mouth = try #require(rig.mouth)

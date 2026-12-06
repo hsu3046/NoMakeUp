@@ -16,9 +16,10 @@ enum FeatureShaderSource {
 
     static float lipMaskAt(float2 p, constant FeatureUniforms& f, constant float2* pts) {
         if (f.lips.y < 3) { return 0.0; }
-        float m = smoothstep(0.0, f.lipFeather, -sdPolygon(p, pts, f.lips.x, f.lips.y));
+        float h = 0.5 * f.lipFeather;               // 윤곽선 위에서 0.5, 안팎으로 h 씩 전이
+        float m = smoothstep(-h, h, -sdPolygon(p, pts, f.lips.x, f.lips.y));
         if (m > 0.0 && f.lips.w >= 3) {
-            m *= smoothstep(0.0, f.lipFeather, sdPolygon(p, pts, f.lips.z, f.lips.w));
+            m *= smoothstep(-h, h, sdPolygon(p, pts, f.lips.z, f.lips.w));
         }
         return m;
     }
@@ -41,10 +42,10 @@ enum FeatureShaderSource {
         float3 c = max(rgb, 0.0);
         float k = s * m;
         float y0 = dot(c, float3(0.299, 0.587, 0.114));
-        float y = y0 * (1.0 - 0.04 * k);
-        float cb = (c.b - y0) * 0.564 * (1.0 + 0.5 * k);
-        float cr = (c.r - y0) * 0.713 * (1.0 + 0.6 * k) + 0.015 * k;
-        return featureFromYCbCr(y, cb, cr);
+        float gain = 1.0 + 0.5 * k;                 // 두 색차 같은 배율 → 색상 유지, 채도만
+        float cb = (c.b - y0) * 0.564 * gain;
+        float cr = (c.r - y0) * 0.713 * gain;
+        return featureFromYCbCr(y0 * (1.0 - 0.03 * k), cb, cr);
     }
 
     static float3 eyeColor(float3 rgb, float m, float s) {

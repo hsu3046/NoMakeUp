@@ -40,7 +40,7 @@ struct WarpRendererTests {
         // 이 크기에 맞춘 합성 얼굴, 극단값
         let rig = try #require(RigBuilder.build(from:
             SyntheticFace.landmarks(eyeMid: Vec2(320, 140), iod: 90, roll: 0.2)))
-        let ops = WarpPlanner.plan(rig: rig, params: BeautyParams(faceWidth: -1, eyeSize: 1))
+        let ops = WarpPlanner.plan(rig: rig, params: BeautyParams(faceWidth: -1, eyeSize: 1, noseLength: -1))
         #expect(ops.count > 4)
         let (output, timing) = try renderer.render(source, ops: ops)
         #expect(timing.gpuMs >= 0)

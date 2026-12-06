@@ -1,4 +1,4 @@
-// 미리보기 + 조절 패널 + 측정 HUD.
+// 미리보기 + 조절 패널 + 개발자 기능(측정 옵션·HUD, 기본 접힘).
 
 import AppKit
 import NoMakeUpKit
@@ -8,6 +8,7 @@ struct ContentView: View {
     @Bindable var controller: PreviewController
     @State private var showingSavePreset = false
     @State private var presetToDelete: Preset?
+    @State private var showingDeveloper = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -24,8 +25,7 @@ struct ContentView: View {
                     presetSection
                     correctionSection
                     displaySection
-                    measurementOptionsSection
-                    MetricsPanel(controller: controller)
+                    developerSection
                 }
                 .padding(16)
             }
@@ -39,30 +39,38 @@ struct ContentView: View {
     private var statusOverlay: some View {
         switch controller.status {
         case .idle, .requestingPermission:
-            messageCard("카메라 권한을 확인하는 중입니다", detail: "권한 창이 떠 있으면 허용해 주세요.")
+            messageCard("카메라 권한을 확인하고 있습니다", detail: "권한 요청 창이 표시되면 허용해 주십시오.")
         case .denied:
-            messageCard("카메라 권한이 없습니다",
-                        detail: "시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 NoMakeUp 을 켠 뒤 다시 시도하세요.") {
-                Button("시스템 설정 열기") { controller.openCameraPrivacySettings() }
-                Button("다시 시도") { Task { await controller.start() } }
+            messageCard("카메라 접근 권한이 없습니다",
+                        detail: "시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 NoMakeUp 을 허용한 후 다시 시도해 주십시오.") {
+                Button { controller.openCameraPrivacySettings() } label: {
+                    Label("시스템 설정 열기", systemImage: "gearshape")
+                }
+                retryButton
             }
         case .noCamera:
-            messageCard("카메라를 찾지 못했습니다", detail: "카메라를 연결한 뒤 다시 시도하세요.") {
-                Button("다시 시도") { Task { await controller.start() } }
+            messageCard("카메라를 찾을 수 없습니다", detail: "카메라를 연결한 후 다시 시도해 주십시오.") {
+                retryButton
             }
         case .failed(let message):
-            messageCard("처리 중 오류가 났습니다", detail: message) {
-                Button("다시 시도") { Task { await controller.start() } }
+            messageCard("처리 중 오류가 발생했습니다", detail: message) {
+                retryButton
             }
         case .running:
             if let rate = controller.metrics?.faceRate, rate < 0.05, (controller.metrics?.frames ?? 0) > 30 {
-                Text("얼굴을 찾지 못했습니다 — 화면 가운데에 얼굴을 맞춰 주세요")
+                Label("얼굴이 감지되지 않습니다. 화면 중앙에 얼굴을 맞춰 주십시오.", systemImage: "face.dashed")
                     .font(.callout)
                     .padding(8)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 16)
             }
+        }
+    }
+
+    private var retryButton: some View {
+        Button { Task { await controller.start() } } label: {
+            Label("다시 시도", systemImage: "arrow.clockwise")
         }
     }
 
@@ -89,26 +97,36 @@ struct ContentView: View {
                     Text("적용 중: \(name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            HStack {
-                Menu("불러오기") {
+            // 불러오기가 남는 폭을 모두 차지한다 → 세 버튼의 합이 패널 폭과 같다
+            HStack(spacing: 8) {
+                Menu {
                     ForEach(controller.presets) { preset in
                         Button(preset.name) { controller.applyPreset(preset) }
                     }
+                } label: {
+                    Label("불러오기", systemImage: "tray.and.arrow.up")
+                        .frame(maxWidth: .infinity)
                 }
+                .frame(maxWidth: .infinity)
                 .disabled(controller.presets.isEmpty)
-                Button("현재 값 저장…") { showingSavePreset = true }
-                Menu("삭제") {
+
+                Button { showingSavePreset = true } label: {
+                    Label("현재 값 저장…", systemImage: "square.and.arrow.down")
+                }
+                .fixedSize()
+
+                Menu {
                     ForEach(controller.presets) { preset in
                         Button(preset.name, role: .destructive) { presetToDelete = preset }
                     }
+                } label: {
+                    Label("삭제", systemImage: "trash")
                 }
+                .fixedSize()
                 .disabled(controller.presets.isEmpty)
             }
+            .labelStyle(.titleAndIcon)
             .controlSize(.small)
-            if controller.presets.isEmpty {
-                Text("저장한 프리셋이 없습니다. 슬라이더 값은 저장하지 않아도 다음 실행에 그대로 복원됩니다.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             if let message = controller.presetMessage {
                 Text(message).font(.caption).foregroundStyle(.orange)
             }
@@ -117,58 +135,73 @@ struct ContentView: View {
             SavePresetSheet(controller: controller, initialName: controller.activePresetName ?? "")
         }
         .confirmationDialog(
-            "'\(presetToDelete?.name ?? "")' 프리셋을 삭제할까요?",
+            "'\(presetToDelete?.name ?? "")' 프리셋을 삭제하시겠습니까?",
             isPresented: Binding(get: { presetToDelete != nil }, set: { if !$0 { presetToDelete = nil } }),
             presenting: presetToDelete
         ) { preset in
             Button("삭제", role: .destructive) { controller.deletePreset(preset) }
         } message: { _ in
-            Text("되돌릴 수 없습니다. 지금 슬라이더 값은 바뀌지 않습니다.")
+            Text("삭제한 프리셋은 복구할 수 없습니다. 현재 슬라이더 값은 변경되지 않습니다.")
         }
     }
 
     private var correctionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("보정").font(.headline)
+                Text("얼굴 보정").font(.headline)
                 Spacer()
                 Toggle("켜기", isOn: $controller.settings.correctionEnabled)
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
             Text("형태").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            SliderRow(title: "얼굴 크기", hint: "− 작게 · + 크게 (이목구비 포함)", value: $controller.settings.params.faceSize)
-            SliderRow(title: "얼굴 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.faceWidth)
-            SliderRow(title: "턱 길이", hint: "− 짧게 · + 길게", value: $controller.settings.params.chinLength)
-            SliderRow(title: "턱선", hint: "− 갸름하게 (각 유지) · + 넓게 (각진 턱)", value: $controller.settings.params.jawline)
-            SliderRow(title: "눈 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.eyeSize)
-            SliderRow(title: "코 폭", hint: "− 좁게 · + 넓게 (콧볼)", value: $controller.settings.params.noseWidth)
-            SliderRow(title: "코 길이", hint: "− 짧게 · + 길게 (코끝)", value: $controller.settings.params.noseLength)
-            SliderRow(title: "입 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.mouthWidth)
-            SliderRow(title: "입 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.mouthSize)
+            SliderRow(title: "얼굴 크기", hint: "이목구비를 포함한 얼굴 전체를 축소(−)하거나 확대(+)합니다.",
+                      value: $controller.settings.params.faceSize)
+            SliderRow(title: "얼굴 폭", hint: "볼과 턱의 윤곽을 좁히거나(−) 넓힙니다(+).",
+                      value: $controller.settings.params.faceWidth)
+            SliderRow(title: "턱 길이", hint: "턱 끝을 올려 짧게(−) 하거나 내려 길게(+) 합니다.",
+                      value: $controller.settings.params.chinLength)
+            SliderRow(title: "턱선", hint: "턱 모서리를 안으로 넣어 갸름하게(−) 하거나 밖으로 내어 각지게(+) 합니다.",
+                      value: $controller.settings.params.jawline)
+            SliderRow(title: "눈 크기", hint: "두 눈을 축소(−)하거나 확대(+)합니다.",
+                      value: $controller.settings.params.eyeSize)
+            SliderRow(title: "코 폭", hint: "콧볼을 좁히거나(−) 넓힙니다(+).",
+                      value: $controller.settings.params.noseWidth)
+            SliderRow(title: "코 길이", hint: "코끝을 올려 짧게(−) 하거나 내려 길게(+) 합니다.",
+                      value: $controller.settings.params.noseLength)
+            SliderRow(title: "입 폭", hint: "입꼬리를 안쪽(−) 또는 바깥쪽(+)으로 이동합니다.",
+                      value: $controller.settings.params.mouthWidth)
+            SliderRow(title: "입 크기", hint: "입 전체를 축소(−)하거나 확대(+)합니다.",
+                      value: $controller.settings.params.mouthSize)
 
-            Text("피부 (얼굴 영역만)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text("피부").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 .padding(.top, 4)
-            SliderRow(title: "피부 보정", hint: "잡티·모공을 매끈하게 (눈·눈썹·입술 제외)",
+            SliderRow(title: "피부 보정", hint: "눈·눈썹·입술을 제외한 얼굴 피부의 잡티와 모공을 정돈합니다.",
                       value: $controller.settings.params.skinSmooth, range: 0...1)
-            SliderRow(title: "밝기", hint: "− 어둡게 · + 밝게", value: $controller.settings.params.skinBrightness)
-            SliderRow(title: "톤", hint: "− 차갑게 · + 따뜻하게", value: $controller.settings.params.skinTone)
-            SliderRow(title: "혈색", hint: "− 붉은기 줄이기 · + 혈색 더하기", value: $controller.settings.params.skinRedness)
+            SliderRow(title: "밝기", hint: "얼굴 피부를 어둡게(−) 또는 밝게(+) 조정합니다.",
+                      value: $controller.settings.params.skinBrightness)
+            SliderRow(title: "톤", hint: "피부 톤을 차갑게(−) 또는 따뜻하게(+) 조정합니다.",
+                      value: $controller.settings.params.skinTone)
+            SliderRow(title: "혈색", hint: "붉은기를 줄이거나(−) 혈색을 더합니다(+).",
+                      value: $controller.settings.params.skinRedness)
 
             Text("부위 색").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 .padding(.top, 4)
-            SliderRow(title: "입술 색", hint: "− 연하게 · + 진하게 (입 안·치아 제외)", value: $controller.settings.params.lipColor)
-            SliderRow(title: "눈 밝기", hint: "− 어둡게 · + 밝고 또렷하게 (눈동자+흰자위)", value: $controller.settings.params.eyeBrightness)
-            Button("슬라이더 초기화") { controller.resetCorrection() }
-                .controlSize(.small)
+            SliderRow(title: "입술 색", hint: "입술 본래의 색을 연하게(−) 또는 진하게(+) 조정합니다. 입안과 치아는 제외됩니다.",
+                      value: $controller.settings.params.lipColor)
+            SliderRow(title: "눈 밝기", hint: "눈동자와 흰자위를 어둡게(−) 또는 밝고 또렷하게(+) 조정합니다.",
+                      value: $controller.settings.params.eyeBrightness)
+            Button { controller.resetCorrection() } label: {
+                Label("슬라이더 초기화", systemImage: "arrow.counterclockwise")
+            }
+            .controlSize(.small)
         }
     }
 
     private var displaySection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("표시").font(.headline)
-            Toggle("좌우 반전 (미리보기만)", isOn: $controller.mirrorPreview)
-            Toggle("랜드마크 점 표시", isOn: $controller.showLandmarks)
+            Toggle("좌우 반전 (미리보기에만 적용)", isOn: $controller.mirrorPreview)
             if controller.devices.count > 1 {
                 Picker("카메라", selection: Binding(
                     get: { controller.selectedDeviceID ?? "" },
@@ -179,9 +212,27 @@ struct ContentView: View {
         }
     }
 
+    // MARK: 개발자 기능 (기본 접힘)
+
+    private var developerSection: some View {
+        DisclosureGroup(isExpanded: $showingDeveloper) {
+            VStack(alignment: .leading, spacing: 18) {
+                Toggle("랜드마크 점 표시", isOn: $controller.showLandmarks)
+                measurementOptionsSection
+                MetricsPanel(controller: controller)
+            }
+            .padding(.top, 10)
+        } label: {
+            Label("개발자 기능", systemImage: "hammer")
+                .font(.headline)
+                .contentShape(Rectangle())
+                .onTapGesture { withAnimation { showingDeveloper.toggle() } } // 제목을 눌러도 펼친다
+        }
+    }
+
     private var measurementOptionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("측정 옵션").font(.headline)
+            Text("측정 옵션").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             Picker("얼굴 찾기", selection: $controller.settings.redetectInterval) {
                 Text("매 프레임").tag(1)
                 Text("5프레임마다").tag(5)
@@ -198,7 +249,7 @@ struct ContentView: View {
                 LabeledSlider(title: "속도 계수 (beta)", value: $controller.settings.smoothing.beta,
                               range: 0...6, format: "%.1f")
             }
-            Text("옵션을 바꾼 뒤에는 아래 '측정 초기화' 로 이전 수치를 비우세요.")
+            Text("옵션을 변경한 후에는 아래의 '측정 초기화'로 이전 수치를 지워 주십시오.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -258,11 +309,11 @@ private struct SavePresetSheet: View {
         let overwriting = controller.presetExists(named: name)
         VStack(alignment: .leading, spacing: 12) {
             Text("현재 값을 프리셋으로 저장").font(.headline)
-            TextField("이름 (예: 회의용)", text: $name)
+            TextField("프리셋 이름 (예: 회의용)", text: $name)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit(save)
             if overwriting {
-                Text("같은 이름의 프리셋이 있습니다. 저장하면 그 값을 지금 값으로 바꿉니다.")
+                Text("같은 이름의 프리셋이 있습니다. 저장하면 해당 프리셋이 현재 값으로 대체됩니다.")
                     .font(.caption).foregroundStyle(.orange)
             }
             if let error {
@@ -272,7 +323,9 @@ private struct SavePresetSheet: View {
                 Spacer()
                 Button("취소", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(overwriting ? "덮어쓰기" : "저장", action: save)
+                Button(action: save) {
+                    Label(overwriting ? "덮어쓰기" : "저장", systemImage: "square.and.arrow.down")
+                }
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -299,7 +352,7 @@ private struct MetricsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("측정").font(.headline)
+                Text("측정").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 Text(controller.buildConfiguration).font(.caption).foregroundStyle(.secondary)
             }
@@ -327,14 +380,18 @@ private struct MetricsPanel: View {
                 valueRow("얼굴 검출률", m.faceRate.map { String(format: "%.0f%%", $0 * 100) }, color: nil)
                 valueRow("fps · 폐기", "\(m.fps.map { String(format: "%.1f", $0) } ?? "-") · \(m.droppedFrames)",
                          color: m.droppedFrames > 0 ? .orange : nil)
-                Text("떨림은 얼굴을 가만히 둔 상태에서 봐야 의미가 있습니다 (눈 사이 거리 대비 %).")
+                Text("떨림 수치는 얼굴을 움직이지 않은 상태에서 확인해 주십시오 (눈 사이 거리 대비 %).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("측정 중…").foregroundStyle(.secondary)
+                Text("측정하고 있습니다…").foregroundStyle(.secondary)
             }
             HStack {
-                Button("측정 초기화") { controller.resetMetrics() }
-                Button("측정값 복사") { copyReport() }
+                Button { controller.resetMetrics() } label: {
+                    Label("측정 초기화", systemImage: "arrow.counterclockwise")
+                }
+                Button { copyReport() } label: {
+                    Label("측정값 복사", systemImage: "doc.on.doc")
+                }
                     .disabled(controller.metrics == nil)
             }
             .controlSize(.small)

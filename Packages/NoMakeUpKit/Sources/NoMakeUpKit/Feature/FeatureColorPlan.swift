@@ -9,8 +9,9 @@
 import simd
 
 public struct FeatureColorTuning: Sendable, Equatable {
-    /// 입술 가장자리를 부드럽게 줄이는 폭 (iod 비율).
-    public var lipFeather: Float = 0.02
+    /// 입술 가장자리 전이 폭 (iod 비율). 윤곽선을 가운데에 두고 안팎으로 절반씩 —
+    /// Vision 의 입술 윤곽은 실제 입술 경계와 몇 픽셀씩 어긋나므로 경계가 선으로 보이지 않게 한다.
+    public var lipFeather: Float = 0.035
     /// 눈 윤곽 안쪽으로 줄이는 폭.
     public var eyeFeather: Float = 0.015
 
@@ -46,6 +47,9 @@ public enum FeatureColorPlanner {
             guard !points.isEmpty else { return FeatureColorPlan.emptyBounds }
             return (points.reduce(points[0], simd_min), points.reduce(points[0], simd_max))
         }
+        func expand(_ b: (min: Vec2, max: Vec2), by m: Float) -> (min: Vec2, max: Vec2) {
+            b.min.x > b.max.x ? b : (b.min - m, b.max + m)
+        }
         let outer = rig.mouth?.outline ?? []
         let lipAmount = outer.count >= 3 ? slider(params.lipColor) * strength : 0
         let eyeAmount = slider(params.eyeBrightness) * strength
@@ -55,7 +59,7 @@ public enum FeatureColorPlanner {
             outerLips: outer, innerLips: rig.mouth?.innerOutline ?? [],
             leftEye: rig.leftEye.outline, rightEye: rig.rightEye.outline,
             lipFeather: tuning.lipFeather * rig.iod, eyeFeather: tuning.eyeFeather * rig.iod,
-            lipBounds: lipAmount != 0 ? bounds([outer]) : FeatureColorPlan.emptyBounds,
+            lipBounds: lipAmount != 0 ? expand(bounds([outer]), by: tuning.lipFeather * rig.iod / 2) : FeatureColorPlan.emptyBounds,
             eyeBounds: eyeAmount != 0 ? bounds([rig.leftEye.outline, rig.rightEye.outline]) : FeatureColorPlan.emptyBounds)
     }
 }
@@ -63,12 +67,13 @@ public enum FeatureColorPlanner {
 // MARK: - CPU 기준 구현 (셰이더와 같은 수식)
 
 extension FeatureColorPlan {
-    /// 입술 마스크: 바깥 입술 안쪽 − 입 안쪽. 0~1.
+    /// 입술 마스크: 바깥 입술 안쪽 − 입 안쪽. 0~1. 두 윤곽선 위에서 0.5 (안팎으로 feather/2 씩 전이).
     public func lipMask(at p: Vec2) -> Float {
         guard outerLips.count >= 3, all(p .>= lipBounds.min), all(p .<= lipBounds.max) else { return 0 }
-        var m = smoothstep(0, lipFeather, -SkinGeometry.signedDistance(p, polygon: outerLips))
+        let h = lipFeather / 2
+        var m = smoothstep(-h, h, -SkinGeometry.signedDistance(p, polygon: outerLips))
         if m > 0, innerLips.count >= 3 {
-            m *= smoothstep(0, lipFeather, SkinGeometry.signedDistance(p, polygon: innerLips))
+            m *= smoothstep(-h, h, SkinGeometry.signedDistance(p, polygon: innerLips))
         }
         return m
     }
@@ -85,14 +90,16 @@ extension FeatureColorPlan {
 }
 
 public enum FeatureColor {
-    /// 입술: YCbCr 색차를 키우고(채도) 붉은 쪽으로 조금, 양수면 약간 짙게.
+    /// 입술: YCbCr 의 두 색차를 같은 배율로 키우거나 줄인다 → 색상(Cb:Cr 비)은 본인 입술 그대로, 채도만.
+    /// 양수면 아주 조금 짙게. (처음엔 Cb·Cr 배율이 달랐고 Cr 에 상수를 더해 분홍·자주 쪽으로 돌았다.)
     public static func lip(_ rgb: SIMD3<Float>, mask m: Float, amount s: Float) -> SIMD3<Float> {
         let c = simd_max(rgb, .zero)
         let k = s * m
-        let y = simd_dot(c, SIMD3(0.299, 0.587, 0.114)) * (1 - 0.04 * k)
-        let cb = (c.z - simd_dot(c, SIMD3(0.299, 0.587, 0.114))) * 0.564 * (1 + 0.5 * k)
-        let cr = (c.x - simd_dot(c, SIMD3(0.299, 0.587, 0.114))) * 0.713 * (1 + 0.6 * k) + 0.015 * k
-        return fromYCbCr(y, cb, cr)
+        let y0 = simd_dot(c, SIMD3(0.299, 0.587, 0.114))
+        let gain = 1 + 0.5 * k
+        let cb = (c.z - y0) * 0.564 * gain
+        let cr = (c.x - y0) * 0.713 * gain
+        return fromYCbCr(y0 * (1 - 0.03 * k), cb, cr)
     }
 
     /// 눈: 감마로 밝게/어둡게 (검정 동공·흰자 끝은 그대로, 중간 밝기가 움직인다).
