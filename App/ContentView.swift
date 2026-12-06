@@ -97,17 +97,18 @@ struct ContentView: View {
                     Text("적용 중: \(name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            // 불러오기가 남는 폭을 모두 차지한다 → 세 버튼의 합이 패널 폭과 같다
+            // 세 버튼이 행 폭을 정확히 채운다 (간격 8pt 통일). 불러오기가 남는 폭을 모두 차지하고 나머지는 내용 폭.
+            // macOS 기본 Menu 는 배경이 내용 폭에 고정돼 frame 을 늘려도 빈 여백만 생기므로 공통 스타일로 그린다.
             HStack(spacing: 8) {
                 Menu {
                     ForEach(controller.presets) { preset in
                         Button(preset.name) { controller.applyPreset(preset) }
                     }
                 } label: {
-                    Label("불러오기", systemImage: "tray.and.arrow.up")
-                        .frame(maxWidth: .infinity)
+                    MenuButtonLabel(title: "불러오기", systemImage: "tray.and.arrow.up")
                 }
-                .frame(maxWidth: .infinity)
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
                 .disabled(controller.presets.isEmpty)
 
                 Button { showingSavePreset = true } label: {
@@ -120,13 +121,14 @@ struct ContentView: View {
                         Button(preset.name, role: .destructive) { presetToDelete = preset }
                     }
                 } label: {
-                    Label("삭제", systemImage: "trash")
+                    MenuButtonLabel(title: "삭제", systemImage: "trash")
                 }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(controller.presets.isEmpty)
             }
-            .labelStyle(.titleAndIcon)
-            .controlSize(.small)
+            .buttonStyle(PanelButtonStyle())
             if let message = controller.presetMessage {
                 Text(message).font(.caption).foregroundStyle(.orange)
             }
@@ -256,6 +258,41 @@ struct ContentView: View {
             }
             Text("옵션을 변경한 후에는 아래의 '측정 초기화'로 이전 수치를 지워 주십시오.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// 패널의 꽉 찬 버튼: 배경이 주어진 폭을 모두 채운다 (Menu 에도 .menuStyle(.button) 으로 적용).
+private struct PanelButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
+
+    private struct Styled: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .background(RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.18 : 0.10)))
+                .foregroundStyle(isEnabled ? .primary : .tertiary)
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+    }
+}
+
+/// 메뉴 버튼 라벨: 아이콘 + 제목 + 아래 화살표 (기본 화살표는 스타일과 함께 숨긴다).
+private struct MenuButtonLabel: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(title, systemImage: systemImage)
+            Image(systemName: "chevron.down").font(.caption2)
         }
     }
 }
