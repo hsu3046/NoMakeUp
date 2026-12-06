@@ -5,7 +5,7 @@
 enum WarpShaderSource {
     static let kernelName = "warpKernel"
 
-    static let source = header + SkinShaderSource.common + warp + SkinShaderSource.kernels
+    static let source = header + SkinShaderSource.common + FeatureShaderSource.common + warp + SkinShaderSource.kernels
 
     private static let header = """
     #include <metal_stdlib>
@@ -37,6 +37,8 @@ enum WarpShaderSource {
                            texture2d<float, access::sample> coefA [[texture(2)]],  // (평균 a, 마스크)
                            texture2d<float, access::sample> coefB [[texture(3)]],  // (평균 b, 0)
                            constant WarpOp* ops [[buffer(1)]],
+                           constant FeatureUniforms& fu [[buffer(2)]],
+                           constant float2* featurePts [[buffer(3)]],
                            uint2 gid [[thread_position_in_grid]])
     {
         if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) { return; }
@@ -89,6 +91,15 @@ enum WarpShaderSource {
                 }
                 color.rgb = skinColor(c, m, u.brightness, u.tone, u.redness);
             }
+        }
+        // 부위 색: 입술·눈 사각형 안에서만 전체 해상도로 마스크를 계산한다
+        if (fu.lipAmount != 0.0 && all(p >= fu.lipMin) && all(p <= fu.lipMax)) {
+            float m = lipMaskAt(p, fu, featurePts);
+            if (m > 0.002) { color.rgb = lipColor(color.rgb, m, fu.lipAmount); }
+        }
+        if (fu.eyeAmount != 0.0 && all(p >= fu.eyeMin) && all(p <= fu.eyeMax)) {
+            float m = eyeMaskAt(p, fu, featurePts);
+            if (m > 0.002) { color.rgb = eyeColor(color.rgb, m, fu.eyeAmount); }
         }
         dst.write(color, gid);
     }

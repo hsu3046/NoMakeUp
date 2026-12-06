@@ -6,6 +6,8 @@ import SwiftUI
 
 struct ContentView: View {
     @Bindable var controller: PreviewController
+    @State private var showingSavePreset = false
+    @State private var presetToDelete: Preset?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -19,6 +21,7 @@ struct ContentView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    presetSection
                     correctionSection
                     displaySection
                     measurementOptionsSection
@@ -77,6 +80,53 @@ struct ContentView: View {
 
     // MARK: 조절
 
+    private var presetSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("프리셋").font(.headline)
+                Spacer()
+                if let name = controller.activePresetName {
+                    Text("적용 중: \(name)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            HStack {
+                Menu("불러오기") {
+                    ForEach(controller.presets) { preset in
+                        Button(preset.name) { controller.applyPreset(preset) }
+                    }
+                }
+                .disabled(controller.presets.isEmpty)
+                Button("현재 값 저장…") { showingSavePreset = true }
+                Menu("삭제") {
+                    ForEach(controller.presets) { preset in
+                        Button(preset.name, role: .destructive) { presetToDelete = preset }
+                    }
+                }
+                .disabled(controller.presets.isEmpty)
+            }
+            .controlSize(.small)
+            if controller.presets.isEmpty {
+                Text("저장한 프리셋이 없습니다. 슬라이더 값은 저장하지 않아도 다음 실행에 그대로 복원됩니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let message = controller.presetMessage {
+                Text(message).font(.caption).foregroundStyle(.orange)
+            }
+        }
+        .sheet(isPresented: $showingSavePreset) {
+            SavePresetSheet(controller: controller, initialName: controller.activePresetName ?? "")
+        }
+        .confirmationDialog(
+            "'\(presetToDelete?.name ?? "")' 프리셋을 삭제할까요?",
+            isPresented: Binding(get: { presetToDelete != nil }, set: { if !$0 { presetToDelete = nil } }),
+            presenting: presetToDelete
+        ) { preset in
+            Button("삭제", role: .destructive) { controller.deletePreset(preset) }
+        } message: { _ in
+            Text("되돌릴 수 없습니다. 지금 슬라이더 값은 바뀌지 않습니다.")
+        }
+    }
+
     private var correctionSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -92,6 +142,8 @@ struct ContentView: View {
             SliderRow(title: "턱 길이", hint: "− 짧게 · + 길게", value: $controller.settings.params.chinLength)
             SliderRow(title: "턱선", hint: "− 갸름하게 (각 유지) · + 넓게 (각진 턱)", value: $controller.settings.params.jawline)
             SliderRow(title: "눈 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.eyeSize)
+            SliderRow(title: "코 폭", hint: "− 좁게 · + 넓게 (콧볼)", value: $controller.settings.params.noseWidth)
+            SliderRow(title: "코 길이", hint: "− 짧게 · + 길게 (코끝)", value: $controller.settings.params.noseLength)
             SliderRow(title: "입 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.mouthWidth)
             SliderRow(title: "입 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.mouthSize)
 
@@ -102,6 +154,11 @@ struct ContentView: View {
             SliderRow(title: "밝기", hint: "− 어둡게 · + 밝게", value: $controller.settings.params.skinBrightness)
             SliderRow(title: "톤", hint: "− 차갑게 · + 따뜻하게", value: $controller.settings.params.skinTone)
             SliderRow(title: "혈색", hint: "− 붉은기 줄이기 · + 혈색 더하기", value: $controller.settings.params.skinRedness)
+
+            Text("부위 색").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.top, 4)
+            SliderRow(title: "입술 색", hint: "− 연하게 · + 진하게 (입 안·치아 제외)", value: $controller.settings.params.lipColor)
+            SliderRow(title: "눈 밝기", hint: "− 어둡게 · + 밝고 또렷하게 (눈동자+흰자위)", value: $controller.settings.params.eyeBrightness)
             Button("슬라이더 초기화") { controller.resetCorrection() }
                 .controlSize(.small)
         }
@@ -185,6 +242,55 @@ private struct LabeledSlider: View {
     }
 }
 
+/// 프리셋 이름 입력. 같은 이름이 있으면 버튼이 '덮어쓰기' 로 바뀐다 (확인을 따로 묻지 않는다).
+private struct SavePresetSheet: View {
+    let controller: PreviewController
+    @State var name: String
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(controller: PreviewController, initialName: String) {
+        self.controller = controller
+        _name = State(initialValue: initialName)
+    }
+
+    var body: some View {
+        let overwriting = controller.presetExists(named: name)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("현재 값을 프리셋으로 저장").font(.headline)
+            TextField("이름 (예: 회의용)", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            if overwriting {
+                Text("같은 이름의 프리셋이 있습니다. 저장하면 그 값을 지금 값으로 바꿉니다.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if let error {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("취소", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(overwriting ? "덮어쓰기" : "저장", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+    }
+
+    private func save() {
+        do {
+            try controller.savePreset(named: name)
+            dismiss()
+        } catch {
+            self.error = String(describing: error)
+        }
+    }
+}
+
 // MARK: - 측정 HUD
 
 private struct MetricsPanel: View {
@@ -207,7 +313,7 @@ private struct MetricsPanel: View {
                     .font(.caption)
                     timingRow("랜드마크", m.landmark, target: 10, limit: 20)
                     timingRow("평활·리그", m.rig, target: nil, limit: nil)
-                    timingRow("GPU (변형·피부)", m.gpu, target: 2, limit: 5)
+                    timingRow("GPU (변형·색)", m.gpu, target: 2, limit: 5)
                     timingRow("프레임 전체", m.total, target: 16, limit: 33)
                     timingRow("캡처→출력", m.latency, target: nil, limit: nil)
                 }
@@ -269,8 +375,9 @@ private struct MetricsPanel: View {
             controller.buildConfiguration, s.redetectInterval, s.landmarkEveryNFrames,
             s.smoothingEnabled ? "켬" : "끔", s.smoothing.minCutoff, s.smoothing.beta)
             + "\n형태: 얼굴 크기 \(v(p.faceSize)) · 얼굴 폭 \(v(p.faceWidth)) · 턱 길이 \(v(p.chinLength)) · 턱선 \(v(p.jawline)) · 눈 \(v(p.eyeSize))"
-            + " · 입 폭 \(v(p.mouthWidth)) · 입 크기 \(v(p.mouthSize))"
+            + " · 코 폭 \(v(p.noseWidth)) · 코 길이 \(v(p.noseLength)) · 입 폭 \(v(p.mouthWidth)) · 입 크기 \(v(p.mouthSize))"
             + "\n피부: 보정 \(v(p.skinSmooth)) · 밝기 \(v(p.skinBrightness)) · 톤 \(v(p.skinTone)) · 혈색 \(v(p.skinRedness))"
+            + "\n부위 색: 입술 \(v(p.lipColor)) · 눈 밝기 \(v(p.eyeBrightness))"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(m.report(title: title), forType: .string)
     }

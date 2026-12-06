@@ -18,9 +18,11 @@ let usage = """
   --every N            랜드마크 주기 (기본 1 = 매 프레임)
   --face-width V       -100 ~ 100 (기본 -50)
   --eye V              -100 ~ 100 (기본 50)
-  --face-size V --chin V --jaw V --mouth-width V --mouth-size V    -100 ~ 100 (기본 0)
+  --face-size V --chin V --jaw V --nose-width V --nose-length V
+  --mouth-width V --mouth-size V                       -100 ~ 100 (기본 0)
   --skin V             피부 보정 0 ~ 100 (기본 0)
   --brightness V --tone V --redness V                 -100 ~ 100 (기본 0)
+  --lip V --eye-bright V                               입술 색·눈 밝기 -100 ~ 100 (기본 0)
   --no-smooth          평활 끔
   --min-cutoff F       One-Euro 정지 차단 주파수 (기본 1.0)
   --beta F             One-Euro 속도 계수 (기본 1.5)
@@ -61,9 +63,11 @@ func runSynthetic() throws {
     guard let rig = RigBuilder.build(from: SyntheticFace.landmarks(eyeMid: Vec2(960, 470), iod: 230)) else {
         throw VideoFileReaderError.cannotRead("합성 리그 실패")
     }
-    let allShape = BeautyParams(faceSize: -1, faceWidth: -1, chinLength: 1, jawline: -1, eyeSize: 1, mouthWidth: 1, mouthSize: 1)
+    let allShape = BeautyParams(faceSize: -1, faceWidth: -1, chinLength: 1, jawline: -1, eyeSize: 1,
+                                noseWidth: -1, noseLength: -1, mouthWidth: 1, mouthSize: 1)
     var allBoth = allShape
     allBoth.skinSmooth = 1; allBoth.skinBrightness = 0.5; allBoth.skinTone = 0.5; allBoth.skinRedness = -0.5
+    allBoth.lipColor = 1; allBoth.eyeBrightness = 1
     let cases: [(String, BeautyParams)] = [
         ("보정 없음 (복사만)", BeautyParams()),
         ("얼굴 폭 -100", BeautyParams(faceWidth: -1)),
@@ -71,19 +75,22 @@ func runSynthetic() throws {
         ("얼굴 폭 -100 + 눈 +100", BeautyParams(faceWidth: -1, eyeSize: 1)),
         ("형태 전부 극단", allShape),
         ("피부만 (스무딩 100)", BeautyParams(skinSmooth: 1)),
-        ("형태 전부 + 피부 전부", allBoth),
+        ("입술·눈 색만", BeautyParams(lipColor: 1, eyeBrightness: 1)),
+        ("형태 + 피부 + 부위 색 전부", allBoth),
     ]
     print("합성 1920×1080, 눈 사이 230px, 각 300회\n")
     for (name, params) in cases {
         let ops = WarpPlanner.plan(rig: rig, params: params)
         let skin = SkinPlanner.plan(rig: rig, params: params)
+        let features = FeatureColorPlanner.plan(rig: rig, params: params)
         var gpu = RollingStat(), wall = RollingStat()
         for i in 0..<330 {
-            let (_, t) = try renderer.render(frame, ops: ops, skin: skin)
+            let (_, t) = try renderer.render(frame, ops: ops, skin: skin, features: features)
             if i >= 30 { gpu.add(t.gpuMs); wall.add(t.wallMs) } // 처음 30회는 예열
         }
-        print(String(format: "%-22@ 연산 %2d개%@   GPU p50 %.3f p95 %.3f ms   대기 포함 p50 %.3f p95 %.3f ms",
+        print(String(format: "%-22@ 연산 %2d개%@%@   GPU p50 %.3f p95 %.3f ms   대기 포함 p50 %.3f p95 %.3f ms",
                      name as NSString, ops.count, (skin == nil ? "       " : " + 피부") as NSString,
+                     (features == nil ? "    " : " + 색") as NSString,
                      gpu.percentile(0.5)!, gpu.percentile(0.95)!, wall.percentile(0.5)!, wall.percentile(0.95)!))
     }
 
@@ -147,9 +154,11 @@ do {
         }
         base.params = BeautyParams(
             faceSize: percent("--face-size"), faceWidth: percent("--face-width", -50), chinLength: percent("--chin"), jawline: percent("--jaw"),
-            eyeSize: percent("--eye", 50), mouthWidth: percent("--mouth-width"), mouthSize: percent("--mouth-size"),
+            eyeSize: percent("--eye", 50), noseWidth: percent("--nose-width"), noseLength: percent("--nose-length"),
+            mouthWidth: percent("--mouth-width"), mouthSize: percent("--mouth-size"),
             skinSmooth: percent("--skin"), skinBrightness: percent("--brightness"),
-            skinTone: percent("--tone"), skinRedness: percent("--redness"))
+            skinTone: percent("--tone"), skinRedness: percent("--redness"),
+            lipColor: percent("--lip"), eyeBrightness: percent("--eye-bright"))
         base.redetectInterval = takeValue("--redetect").flatMap(Int.init) ?? 1
         base.landmarkEveryNFrames = takeValue("--every").flatMap(Int.init) ?? 1
         base.smoothingEnabled = !takeFlag("--no-smooth")

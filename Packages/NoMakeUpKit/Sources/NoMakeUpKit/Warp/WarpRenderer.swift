@@ -54,6 +54,16 @@ struct GPUWarpUniforms {
     var redness: Float = 0
 }
 
+/// 셰이더의 FeatureUniforms 와 같은 배치 (80바이트).
+struct GPUFeatureUniforms {
+    var lipMin = SIMD2<Float>(1, 1), lipMax = SIMD2<Float>(0, 0)
+    var eyeMin = SIMD2<Float>(1, 1), eyeMax = SIMD2<Float>(0, 0)
+    var lipFeather: Float = 1, eyeFeather: Float = 1
+    var lipAmount: Float = 0, eyeAmount: Float = 0
+    var lips = SIMD4<UInt32>.zero
+    var eyes = SIMD4<UInt32>.zero
+}
+
 /// 셰이더의 SkinUniforms 와 같은 배치 (112바이트).
 struct GPUSkinUniforms {
     var size: SIMD2<Float>
@@ -125,8 +135,9 @@ public final class WarpRenderer {
 
     /// 입력과 같은 크기의 출력 버퍼를 풀에서 꺼내 변형 결과를 쓴다. GPU 완료까지 기다린다.
     /// - Parameter skin: nil 이면 피부 단계 없이 변형만 한다 (출력은 변형만 한 것과 픽셀 단위로 같다).
-    public func render(_ source: CVPixelBuffer, ops: [WarpOp],
-                       skin: SkinPlan? = nil) throws -> (output: CVPixelBuffer, timing: GPUTiming) {
+    /// - Parameter features: nil 이면 입술·눈 색을 건드리지 않는다.
+    public func render(_ source: CVPixelBuffer, ops: [WarpOp], skin: SkinPlan? = nil,
+                       features: FeatureColorPlan? = nil) throws -> (output: CVPixelBuffer, timing: GPUTiming) {
         let start = DispatchTime.now().uptimeNanoseconds
         guard CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_32BGRA else {
             throw WarpRendererError.unsupportedPixelFormat(CVPixelBufferGetPixelFormatType(source))
@@ -180,6 +191,9 @@ public final class WarpRenderer {
         encoder.setTexture(coefB, index: 3)
         encoder.setBytes(&uniforms, length: MemoryLayout<GPUWarpUniforms>.stride, index: 0)
         gpuOps.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 1) }
+        var (featureUniforms, featurePoints) = Self.featureData(features)
+        encoder.setBytes(&featureUniforms, length: MemoryLayout<GPUFeatureUniforms>.stride, index: 2)
+        featurePoints.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 3) }
         let threadsPerGroup = MTLSize(width: 16, height: 16, depth: 1)
         encoder.dispatchThreads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: threadsPerGroup)
         encoder.endEncoding()
@@ -192,6 +206,28 @@ public final class WarpRenderer {
         let end = DispatchTime.now().uptimeNanoseconds
         let gpuMs = max(0, commandBuffer.gpuEndTime - commandBuffer.gpuStartTime) * 1000
         return (output, GPUTiming(gpuMs: gpuMs, wallMs: Double(end - start) / 1e6))
+    }
+
+    /// 부위 색 계획 → 셰이더 구조체와 점 배열. 계획이 없으면 양이 0 인 구조체 (아무것도 안 바뀐다).
+    static func featureData(_ plan: FeatureColorPlan?) -> (GPUFeatureUniforms, [Vec2]) {
+        var uniforms = GPUFeatureUniforms()
+        var points: [Vec2] = []
+        guard let plan else { return (uniforms, [.zero]) } // 빈 버퍼는 바인딩할 수 없다
+        func append(_ shape: [Vec2]) -> SIMD2<UInt32> {
+            let range = SIMD2(UInt32(points.count), UInt32(shape.count))
+            points += shape
+            return range
+        }
+        let outer = append(plan.outerLips), inner = append(plan.innerLips)
+        let left = append(plan.leftEye), right = append(plan.rightEye)
+        uniforms.lips = SIMD4(outer.x, outer.y, inner.x, inner.y)
+        uniforms.eyes = SIMD4(left.x, left.y, right.x, right.y)
+        uniforms.lipMin = plan.lipBounds.min; uniforms.lipMax = plan.lipBounds.max
+        uniforms.eyeMin = plan.eyeBounds.min; uniforms.eyeMax = plan.eyeBounds.max
+        uniforms.lipFeather = max(plan.lipFeather, 1e-3); uniforms.eyeFeather = max(plan.eyeFeather, 1e-3)
+        uniforms.lipAmount = plan.lipAmount; uniforms.eyeAmount = plan.eyeAmount
+        if points.isEmpty { points = [.zero] }
+        return (uniforms, points)
     }
 
     /// 1/4 해상도 준비 5단계를 인코딩하고 (평균 a + 마스크, 평균 b) 텍스처를 돌려준다.

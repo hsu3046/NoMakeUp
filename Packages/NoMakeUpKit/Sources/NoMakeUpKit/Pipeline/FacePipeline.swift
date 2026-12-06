@@ -1,5 +1,5 @@
 // 프레임 하나를 처리하는 파이프라인 (설계 4장):
-//   랜드마크 → (원시 리그로 떨림 측정) → 평활 → 리그 → 변형·피부 계획 → Metal (피부 준비 + 변형·적용)
+//   랜드마크 → (원시 리그로 떨림 측정) → 평활 → 리그 → 변형·피부·부위 색 계획 → Metal (피부 준비 + 변형·색 적용)
 //
 // 동시성: process(…) 와 metrics 는 호출하는 처리 큐 하나에서만 쓴다.
 // settings 만 잠금으로 보호해 UI(메인 스레드)에서 바꿀 수 있다.
@@ -20,6 +20,7 @@ public struct PipelineSettings: Sendable, Equatable {
     public var landmarkEveryNFrames = 1
     public var tuning = WarpTuning()
     public var skinTuning = SkinTuning()
+    public var featureTuning = FeatureColorTuning()
     /// 얼굴을 놓치거나 찾을 때 보정을 넣고 빼는 시간 (초)
     public var fadeSeconds: Double = 0.2
 
@@ -131,17 +132,19 @@ public final class FacePipeline: @unchecked Sendable {
             lastLandmarks = []
         }
 
-        // 4) 변형·피부 계획
+        // 4) 변형·피부·부위 색 계획
         var ops: [WarpOp] = []
         var skin: SkinPlan?
+        var features: FeatureColorPlan?
         if s.correctionEnabled, let rig = lastRig {
             ops = WarpPlanner.plan(rig: rig, params: s.params, strength: presence, tuning: s.tuning)
             skin = SkinPlanner.plan(rig: rig, params: s.params, strength: presence, tuning: s.skinTuning)
+            features = FeatureColorPlanner.plan(rig: rig, params: s.params, strength: presence, tuning: s.featureTuning)
         }
         timings.rigMs = (clock.now - rigStart).milliseconds
 
-        // 5) Metal: 피부 준비(1/4 해상도) + 변형·피부 적용, 명령 버퍼 하나
-        let (output, gpuTiming) = try renderer.render(pixelBuffer, ops: ops, skin: skin)
+        // 5) Metal: 피부 준비(1/4 해상도) + 변형·피부·부위 색 적용, 명령 버퍼 하나
+        let (output, gpuTiming) = try renderer.render(pixelBuffer, ops: ops, skin: skin, features: features)
         timings.gpuMs = gpuTiming.gpuMs
         timings.warpWallMs = gpuTiming.wallMs
         timings.totalMs = (clock.now - frameStart).milliseconds

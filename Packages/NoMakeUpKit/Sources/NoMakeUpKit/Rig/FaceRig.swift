@@ -21,6 +21,8 @@ public struct MouthInfo: Sendable, Equatable {
     public var halfWidth: Float
     /// 바깥 입술 윤곽 (닫힌 다각형).
     public var outline: [Vec2]
+    /// 안쪽 입술 윤곽 (입을 벌리면 보이는 입 안·이). 없으면 빈 배열.
+    public var innerOutline: [Vec2] = []
 }
 
 public struct FaceRig: Sendable {
@@ -108,7 +110,8 @@ public enum RigBuilder {
             let left = lips.min { lateral($0) < lateral($1) }!
             let right = lips.max { lateral($0) < lateral($1) }!
             mouth = MouthInfo(center: lips.centroid, leftCorner: left, rightCorner: right,
-                              halfWidth: simd_dot(right - left, eyeAxis) / 2, outline: lips)
+                              halfWidth: simd_dot(right - left, eyeAxis) / 2, outline: lips,
+                              innerOutline: raw.regions[.innerLips] ?? [])
         }
 
         // 눈썹: Vision 의 left/right 명명 대신 화면 x 로 정한다

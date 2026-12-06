@@ -170,6 +170,20 @@ struct PlannerTests {
         }
     }
 
+    @Test("코 폭·길이: 콧볼이 안으로(−), 코끝이 위로(−), 윗입술은 거의 그대로")
+    func noseWidthAndLength() throws {
+        let narrow = WarpField(ops: WarpPlanner.plan(rig: rig, params: BeautyParams(noseWidth: -1)))
+        // 좁히면 출력의 콧볼 자리에는 원본의 더 바깥 내용이 온다
+        #expect(narrow.sourcePoint(for: rig.noseLeft).x < rig.noseLeft.x - 3)
+        #expect(narrow.sourcePoint(for: rig.noseRight).x > rig.noseRight.x + 3)
+
+        let short = WarpField(ops: WarpPlanner.plan(rig: rig, params: BeautyParams(noseLength: -1)))
+        // 짧게(코끝 위로)면 출력의 코끝 자리에는 원본의 더 아래 내용이 온다
+        #expect(short.sourcePoint(for: rig.noseTip).y > rig.noseTip.y + 3)
+        let upperLip = try #require(rig.mouth).center - Vec2(0, 0.1 * rig.iod)
+        #expect(simd_distance(short.sourcePoint(for: upperLip), upperLip) < 1)
+    }
+
     @Test("입 폭·크기: 입꼬리가 바깥으로, 입이 커진다")
     func mouthWidthAndSize() throws {
         let mouth = try #require(rig.mouth)
@@ -223,6 +237,10 @@ struct WarpFieldTests {
               BeautyParams(faceSize: 1, faceWidth: -1, chinLength: -1, jawline: -1, eyeSize: 1, mouthWidth: -1, mouthSize: 1),
               BeautyParams(faceSize: -1, faceWidth: 1, chinLength: 1, jawline: 1, eyeSize: -1, mouthWidth: 1, mouthSize: -1),
               BeautyParams(faceWidth: -1, jawline: 1), BeautyParams(faceWidth: 1, jawline: -1),
+              // 코를 더한 극단 조합 (눈·입과 함께)
+              BeautyParams(faceSize: -1, eyeSize: 1, noseWidth: -1, noseLength: -1, mouthWidth: 1, mouthSize: 1),
+              BeautyParams(faceSize: 1, eyeSize: -1, noseWidth: 1, noseLength: 1, mouthWidth: -1, mouthSize: -1),
+              BeautyParams(faceWidth: -1, chinLength: -1, jawline: -1, eyeSize: 1, noseWidth: 1, noseLength: -1, mouthSize: -1),
           ])
     func noFolding(params: BeautyParams) throws {
         for roll: Float in [0, 0.35] {

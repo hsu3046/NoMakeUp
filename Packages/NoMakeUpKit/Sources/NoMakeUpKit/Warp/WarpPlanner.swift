@@ -4,13 +4,14 @@
 //   - move:  중심 근처 내용을 vector 만큼 옮긴다. 여러 move 는 가중 평균으로 합쳐
 //            연산이 촘촘해도 이동량이 겹쳐 커지지 않는다 (윤곽: 얼굴 폭·턱선·턱 길이).
 //   - scale: 중심 기준 확대·축소 (얼굴 전체, 눈, 입).
-//   - shift: move 와 같은 이동이지만 가중 평균에 섞지 않고 하나씩 차례로 적용한다 (입꼬리).
+//   - shift: move 와 같은 이동이지만 가중 평균에 섞지 않고 하나씩 차례로 적용한다 (입꼬리, 콧볼, 코끝).
 //            윤곽 move 와 반대 방향일 때 평균하면 짧은 거리에서 방향이 뒤집혀 압축이 커진다 (D-009).
 // 모두 반경 밖에서는 정확히 0 이라 배경은 바뀌지 않는다.
 
 import simd
 
 /// 보정 슬라이더. 0 이 원본. 피부 보정(skinSmooth)만 0 ~ 1, 나머지는 -1 ~ 1.
+/// 프리셋으로 저장된다. 저장본에 없는 값(나중에 추가된 슬라이더)은 0 으로 읽는다.
 public struct BeautyParams: Sendable, Equatable, Codable {
     // MARK: 형태 (변형)
     /// 음수: 얼굴 전체(이목구비 포함)를 작게, 양수: 크게.
@@ -24,6 +25,10 @@ public struct BeautyParams: Sendable, Equatable, Codable {
     public var jawline: Float = 0
     /// 양수: 눈을 크게, 음수: 작게.
     public var eyeSize: Float = 0
+    /// 음수: 콧볼을 중심선 쪽으로 (코 폭 좁게), 양수: 넓게.
+    public var noseWidth: Float = 0
+    /// 음수: 코끝을 위로 (코 짧게), 양수: 아래로 (길게).
+    public var noseLength: Float = 0
     /// 양수: 입꼬리를 바깥으로(입 폭 넓게), 음수: 좁게.
     public var mouthWidth: Float = 0
     /// 양수: 입 전체를 크게, 음수: 작게.
@@ -39,31 +44,59 @@ public struct BeautyParams: Sendable, Equatable, Codable {
     /// 양수: 혈색을 더한다, 음수: 붉은기를 줄인다.
     public var skinRedness: Float = 0
 
+    // MARK: 부위 색 (입술·눈 윤곽 안에서만)
+    /// 양수: 입술 혈색·채도를 진하게, 음수: 연하게. 입 안쪽(이)은 빠진다.
+    public var lipColor: Float = 0
+    /// 양수: 눈(눈동자+흰자위)을 밝게, 음수: 어둡게.
+    public var eyeBrightness: Float = 0
+
     public init(faceSize: Float = 0, faceWidth: Float = 0, chinLength: Float = 0, jawline: Float = 0, eyeSize: Float = 0,
-                mouthWidth: Float = 0, mouthSize: Float = 0,
-                skinSmooth: Float = 0, skinBrightness: Float = 0, skinTone: Float = 0, skinRedness: Float = 0) {
+                noseWidth: Float = 0, noseLength: Float = 0, mouthWidth: Float = 0, mouthSize: Float = 0,
+                skinSmooth: Float = 0, skinBrightness: Float = 0, skinTone: Float = 0, skinRedness: Float = 0,
+                lipColor: Float = 0, eyeBrightness: Float = 0) {
         self.faceSize = faceSize
         self.faceWidth = faceWidth
         self.chinLength = chinLength
         self.jawline = jawline
         self.eyeSize = eyeSize
+        self.noseWidth = noseWidth
+        self.noseLength = noseLength
         self.mouthWidth = mouthWidth
         self.mouthSize = mouthSize
         self.skinSmooth = skinSmooth
         self.skinBrightness = skinBrightness
         self.skinTone = skinTone
         self.skinRedness = skinRedness
+        self.lipColor = lipColor
+        self.eyeBrightness = eyeBrightness
+    }
+
+    /// 저장본에 없는 키는 0 (기본값) 으로 읽는다. 슬라이더를 추가해도 예전 프리셋이 깨지지 않는다.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func value(_ key: CodingKeys) throws -> Float { try c.decodeIfPresent(Float.self, forKey: key) ?? 0 }
+        self.init(
+            faceSize: try value(.faceSize), faceWidth: try value(.faceWidth), chinLength: try value(.chinLength),
+            jawline: try value(.jawline), eyeSize: try value(.eyeSize),
+            noseWidth: try value(.noseWidth), noseLength: try value(.noseLength),
+            mouthWidth: try value(.mouthWidth), mouthSize: try value(.mouthSize),
+            skinSmooth: try value(.skinSmooth), skinBrightness: try value(.skinBrightness),
+            skinTone: try value(.skinTone), skinRedness: try value(.skinRedness),
+            lipColor: try value(.lipColor), eyeBrightness: try value(.eyeBrightness))
     }
 
     public var isShapeIdentity: Bool {
-        faceSize == 0 && faceWidth == 0 && chinLength == 0 && jawline == 0 && eyeSize == 0 && mouthWidth == 0 && mouthSize == 0
+        faceSize == 0 && faceWidth == 0 && chinLength == 0 && jawline == 0 && eyeSize == 0
+            && noseWidth == 0 && noseLength == 0 && mouthWidth == 0 && mouthSize == 0
     }
 
     public var isSkinIdentity: Bool {
         skinSmooth == 0 && skinBrightness == 0 && skinTone == 0 && skinRedness == 0
     }
 
-    public var isIdentity: Bool { isShapeIdentity && isSkinIdentity }
+    public var isFeatureColorIdentity: Bool { lipColor == 0 && eyeBrightness == 0 }
+
+    public var isIdentity: Bool { isShapeIdentity && isSkinIdentity && isFeatureColorIdentity }
 }
 
 /// 세기·반경 조율값. 길이는 모두 눈 사이 거리(iod)에 대한 비율.
@@ -93,6 +126,14 @@ public struct WarpTuning: Sendable, Equatable {
     public var maxEyeScale: Float = 0.22
     /// 눈 연산의 영향 반경.
     public var eyeRadius: Float = 0.40
+    /// 코 폭 ±1 에서 콧볼 이동량.
+    public var maxNoseWidthMove: Float = 0.045
+    /// 콧볼 연산의 반경. 두 콧볼 원이 가운데서 거의 겹치지 않을 만큼.
+    public var noseWidthRadius: Float = 0.20
+    /// 코 길이 ±1 에서 코끝 이동량.
+    public var maxNoseLengthMove: Float = 0.05
+    /// 코끝 연산의 반경. 윗입술이 끌려가지 않을 만큼.
+    public var noseLengthRadius: Float = 0.22
     /// 입 폭 ±1 에서 입꼬리 이동량.
     public var maxMouthMove: Float = 0.06
     /// 입꼬리 연산의 영향 반경. 두 입꼬리 연산이 서로 겹치지 않을 만큼.
@@ -165,6 +206,19 @@ public enum WarpPlanner {
                 ops.append(WarpOp(kind: .scale, center: eye.center, radius: tuning.eyeRadius * iod,
                                   vector: Vec2(eyeFactor, 0)))
             }
+        }
+
+        // 코: 길이(코끝 위아래) → 폭(콧볼 좌우), 모두 shift
+        let noseLength = slider(params.noseLength) * tuning.maxNoseLengthMove * iod * gain
+        if abs(noseLength) > 0.05 {
+            ops.append(WarpOp(kind: .shift, center: rig.noseTip, radius: tuning.noseLengthRadius * iod,
+                              vector: rig.downAxis * noseLength))
+        }
+        let alarMove = slider(params.noseWidth) * tuning.maxNoseWidthMove * iod * gain // 양수 = 바깥으로
+        if abs(alarMove) > 0.05 {
+            let radius = tuning.noseWidthRadius * iod
+            ops.append(WarpOp(kind: .shift, center: rig.noseLeft, radius: radius, vector: -rig.eyeAxis * alarMove))
+            ops.append(WarpOp(kind: .shift, center: rig.noseRight, radius: radius, vector: rig.eyeAxis * alarMove))
         }
 
         // 입 크기·폭

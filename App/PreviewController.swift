@@ -38,15 +38,31 @@ final class PreviewController {
     var selectedDeviceID: String?
 
     /// 보정 설정. 바뀌면 파이프라인에 바로 반영한다 (다른 객체에 대입하므로 didSet 재진입 없음).
+    /// 슬라이더 값은 바뀔 때마다 저장해 다음 실행에 복원한다.
     var settings = PipelineSettings() {
-        didSet { pipeline?.settings = settings }
+        didSet {
+            pipeline?.settings = settings
+            if settings.params != oldValue.params { presetStore.saveLast(settings.params) }
+        }
     }
+    /// 이름 순. presetStore 를 바꾼 뒤 다시 읽어 화면에 알린다.
+    private(set) var presets: [Preset] = []
+    /// 프리셋 읽기 실패 안내 (원본은 백업 키에 보관됨).
+    private(set) var presetMessage: String?
     var mirrorPreview = true
     var showLandmarks = false
 
     @ObservationIgnored weak var sink: PreviewSink?
     @ObservationIgnored private var camera: CameraSource?
     @ObservationIgnored private var pipeline: FacePipeline?
+    @ObservationIgnored private let presetStore = PresetStore()
+
+    init() {
+        // init 안의 대입은 didSet 을 부르지 않는다 (파이프라인은 start 에서 settings 를 받는다)
+        if let last = presetStore.lastParams { settings.params = last }
+        presets = presetStore.presets
+        presetMessage = presetStore.loadError
+    }
 
     var buildConfiguration: String {
         #if DEBUG
@@ -137,6 +153,33 @@ final class PreviewController {
 
     func resetCorrection() {
         settings.params = BeautyParams()
+    }
+
+    // MARK: 프리셋
+
+    /// 지금 슬라이더 값과 똑같은 프리셋 이름.
+    var activePresetName: String? {
+        presets.first { $0.params == settings.params }?.name
+    }
+
+    func applyPreset(_ preset: Preset) {
+        settings.params = preset.params
+    }
+
+    func presetExists(named name: String) -> Bool {
+        presetStore.contains(name: name)
+    }
+
+    /// 같은 이름이 있으면 덮어쓴다. 이름이 비었거나 너무 길면 PresetError.
+    func savePreset(named name: String) throws {
+        try presetStore.save(name: name, params: settings.params)
+        presets = presetStore.presets
+        presetMessage = nil
+    }
+
+    func deletePreset(_ preset: Preset) {
+        presetStore.delete(id: preset.id)
+        presets = presetStore.presets
     }
 
     func openCameraPrivacySettings() {

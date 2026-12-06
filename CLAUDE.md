@@ -14,6 +14,8 @@ Mac 카메라 영상의 얼굴 형태(얼굴 폭·눈 크기 등)를 실시간 �
 - **좌표**: 패키지 전체가 픽셀·원점 왼쪽 위·픽셀 중심 +0.5. Vision 좌표 변환은 `VisionLandmarkProvider` 한 곳에서만.
 - **셰이더 = CPU 기준 구현**: `WarpShaderSource.swift` 와 `WarpField.swift` 는 같은 수식이어야 한다. 한쪽만 고치면 골든 테스트가 실패한다 (의도된 장치).
 - **피부 셰이더 = CPU 기준 구현**: `SkinShaderSource.swift` 의 마스크·색 함수와 `SkinPlan.swift` 의 `mask(at:)`·`SkinColor.apply` 는 같은 수식. `SkinPlan.downsample`(4) 은 셰이더의 4×4 블록 평균(±1픽셀 쌍선형 4점)과 묶여 있다.
+- **부위 색 셰이더 = CPU 기준 구현**: `FeatureShaderSource.swift` ↔ `FeatureColorPlan.swift`. 입술·눈 마스크는 경계가 가늘어 1/4 해상도로 만들면 번진다 — 피부 준비 패스에 합치지 말 것 (D-012). 변형 커널 버퍼 2·3 번이 부위 색 (계획 없으면 양 0 더미).
+- **프리셋 호환**: `BeautyParams` 에 필드를 더할 때 `init(from:)` 의 `decodeIfPresent ?? 0` 목록에도 넣는다. 빠지면 옛 프리셋을 못 연다.
 - **move 합성 공식**: 단순 합으로 되돌리지 말 것 (D-008). 접힘 테스트(행렬식 > 0.3)가 지킨다.
 - **연산 종류 고르기**: 윤곽처럼 겹쳐 하나의 띠를 이루는 이동은 move(가중 평균), 떨어진 독립 부위(입꼬리)는 shift(차례로). 윤곽과 반대로 움직일 수 있는 것을 move 로 두면 압축이 커진다 (D-009). 같은 윤곽점에 여러 슬라이더가 걸리면 연산을 따로 두지 말고 벡터를 합친다.
 - **성능 수치는 Release 로만**: `swift run -c release nomakeup-bench …`, 앱 scheme 의 Run 도 Release. HUD 에 빌드 종류 표시.

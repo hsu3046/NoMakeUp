@@ -188,7 +188,7 @@ extension MetricsSnapshot {
         var lines = [title]
         lines.append(row("랜드마크", landmark, target: "p95 ≤ 10, 한계 20"))
         lines.append(row("평활·리그·계획", rig, target: "-"))
-        lines.append(row("GPU (변형·피부)", gpu, target: "≤ 2, 한계 5"))
+        lines.append(row("GPU (변형·색)", gpu, target: "≤ 2, 한계 5"))
         lines.append(row("변형 (대기 포함)", warpWall, target: "-"))
         lines.append(row("프레임 전체", total, target: "p95 ≤ 16, 한계 33"))
         if latency != nil { lines.append(row("캡처→출력", latency, target: "참고")) }
