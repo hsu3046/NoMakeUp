@@ -20,6 +20,13 @@ struct RigTests {
         // 합성 윤곽의 턱 끝: eyeMid + (0, 0.05·iod + 1.25·iod)
         #expect(simd_distance(rig.chin, Vec2(960, 480 + 260)) < 2)
         #expect(abs(rig.yaw) < 0.01)
+        // 입: 합성 입술 타원 (0, 0.85·iod), 반폭 0.32·iod
+        let mouth = try #require(rig.mouth)
+        #expect(simd_distance(mouth.center, Vec2(960, 480 + 170)) < 1)
+        #expect(abs(mouth.halfWidth - 64) < 1)
+        #expect(mouth.leftCorner.x < mouth.rightCorner.x)
+        #expect(rig.leftEye.outline.count == 8)
+        #expect(rig.leftBrow.count == 6 && rig.leftBrow.centroid.x < rig.rightBrow.centroid.x)
     }
 
     @Test("윤곽 순서가 뒤집혀 와도 왼쪽→오른쪽으로 정렬")
@@ -69,6 +76,50 @@ struct PlannerTests {
         }
     }
 
+    @Test("턱 길이: 턱 끝이 아래(+)·위(−)로, 이마 쪽 윤곽은 그대로")
+    func chinMovesVertically() {
+        for sign: Float in [1, -1] {
+            let ops = WarpPlanner.plan(rig: rig, params: BeautyParams(chinLength: sign))
+            let chinOp = ops.first { simd_distance($0.center, rig.chin) < 1 }
+            #expect(chinOp != nil, "턱 끝 연산이 있어야 한다")
+            if let chinOp { #expect(chinOp.vector.y * sign > 10) }
+            for op in ops {
+                #expect(op.center.y > rig.eyeMid.y + 0.7 * rig.iod, "턱 근처 윤곽점만 움직인다")
+                #expect(simd_length(op.vector) <= 0.4 * op.radius + 1e-3)
+            }
+            // 출력에서 턱 끝 자리의 내용: 길게(+)면 원본의 위쪽에서 온다
+            let source = WarpField(ops: ops).sourcePoint(for: rig.chin)
+            #expect((source.y - rig.chin.y) * sign < -10)
+        }
+    }
+
+    @Test("턱선 V라인: 아래턱 옆면이 안쪽으로, 볼 윗부분·턱 끝은 거의 그대로")
+    func jawlineTapers() {
+        let ops = WarpPlanner.plan(rig: rig, params: BeautyParams(jawline: 1))
+        #expect(!ops.isEmpty)
+        let chinDepth = rig.chin.y - rig.eyeMid.y
+        for op in ops {
+            let t = (op.center.y - rig.eyeMid.y) / chinDepth
+            #expect(t > 0.4 && t < 0.97, "턱 모서리 띠 밖 (t=\(t))")
+            #expect((op.center.x - rig.eyeMid.x) * op.vector.x < 0, "중심 쪽이어야 한다")
+        }
+    }
+
+    @Test("입 폭·크기: 입꼬리가 바깥으로, 입이 커진다")
+    func mouthWidthAndSize() throws {
+        let mouth = try #require(rig.mouth)
+        let widen = WarpField(ops: WarpPlanner.plan(rig: rig, params: BeautyParams(mouthWidth: 1)))
+        // 넓히면 출력의 입꼬리 자리에는 원본의 더 안쪽 내용이 온다
+        #expect(widen.sourcePoint(for: mouth.rightCorner).x < mouth.rightCorner.x - 5)
+        #expect(widen.sourcePoint(for: mouth.leftCorner).x > mouth.leftCorner.x + 5)
+        // 두 입꼬리 연산은 서로 겹치지 않는다 (가운데는 거의 그대로)
+        #expect(simd_distance(widen.sourcePoint(for: mouth.center), mouth.center) < 0.5)
+
+        let enlarge = WarpField(ops: WarpPlanner.plan(rig: rig, params: BeautyParams(mouthSize: 1)))
+        let probe = mouth.center + Vec2(20, 0)
+        #expect(simd_distance(enlarge.sourcePoint(for: probe), mouth.center) < 20 / 1.08)
+    }
+
     @Test("고개를 크게 돌리면 보정이 꺼진다")
     func yawFadesOut() throws {
         let turned = try #require(RigBuilder.build(from:
@@ -101,6 +152,11 @@ struct WarpFieldTests {
           arguments: [
               BeautyParams(faceWidth: -1, eyeSize: 1), BeautyParams(faceWidth: 1, eyeSize: -1),
               BeautyParams(faceWidth: -1, eyeSize: -1), BeautyParams(faceWidth: 1, eyeSize: 1),
+              // 형태 슬라이더 전부 극단값 (방향 조합 4가지)
+              BeautyParams(faceWidth: -1, chinLength: 1, jawline: 1, eyeSize: 1, mouthWidth: 1, mouthSize: 1),
+              BeautyParams(faceWidth: 1, chinLength: -1, jawline: -1, eyeSize: -1, mouthWidth: -1, mouthSize: -1),
+              BeautyParams(faceWidth: -1, chinLength: -1, jawline: 1, eyeSize: 1, mouthWidth: -1, mouthSize: 1),
+              BeautyParams(faceWidth: 1, chinLength: 1, jawline: -1, eyeSize: -1, mouthWidth: 1, mouthSize: -1),
           ])
     func noFolding(params: BeautyParams) throws {
         for roll: Float in [0, 0.35] {

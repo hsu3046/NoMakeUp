@@ -86,8 +86,21 @@ struct ContentView: View {
                     .toggleStyle(.switch)
                     .controlSize(.small)
             }
+            Text("형태").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             SliderRow(title: "얼굴 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.faceWidth)
+            SliderRow(title: "턱 길이", hint: "− 짧게 · + 길게", value: $controller.settings.params.chinLength)
+            SliderRow(title: "턱선", hint: "− 넓게 · + 갸름하게 (V라인)", value: $controller.settings.params.jawline)
             SliderRow(title: "눈 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.eyeSize)
+            SliderRow(title: "입 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.mouthWidth)
+            SliderRow(title: "입 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.mouthSize)
+
+            Text("피부 (얼굴 영역만)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.top, 4)
+            SliderRow(title: "피부 보정", hint: "잡티·모공을 매끈하게 (눈·눈썹·입술 제외)",
+                      value: $controller.settings.params.skinSmooth, range: 0...1)
+            SliderRow(title: "밝기", hint: "− 어둡게 · + 밝게", value: $controller.settings.params.skinBrightness)
+            SliderRow(title: "톤", hint: "− 차갑게 · + 따뜻하게", value: $controller.settings.params.skinTone)
+            SliderRow(title: "혈색", hint: "− 붉은기 줄이기 · + 혈색 더하기", value: $controller.settings.params.skinRedness)
             Button("슬라이더 초기화") { controller.resetCorrection() }
                 .controlSize(.small)
         }
@@ -133,11 +146,12 @@ struct ContentView: View {
     }
 }
 
-/// -100 ~ 100 표시, 내부 값 -1 ~ 1.
+/// 내부 값 × 100 으로 표시 (기본 -1 ~ 1 → -100 ~ 100).
 private struct SliderRow: View {
     let title: String
     let hint: String
     @Binding var value: Float
+    var range: ClosedRange<Double> = -1...1
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -146,7 +160,7 @@ private struct SliderRow: View {
                 Spacer()
                 Text("\(Int((value * 100).rounded()))").monospacedDigit().foregroundStyle(.secondary)
             }
-            Slider(value: Binding(get: { Double(value) }, set: { value = Float($0) }), in: -1...1)
+            Slider(value: Binding(get: { Double(value) }, set: { value = Float($0) }), in: range)
             Text(hint).font(.caption2).foregroundStyle(.tertiary)
         }
     }
@@ -192,7 +206,7 @@ private struct MetricsPanel: View {
                     .font(.caption)
                     timingRow("랜드마크", m.landmark, target: 10, limit: 20)
                     timingRow("평활·리그", m.rig, target: nil, limit: nil)
-                    timingRow("변형 GPU", m.gpu, target: 2, limit: 5)
+                    timingRow("GPU (변형·피부)", m.gpu, target: 2, limit: 5)
                     timingRow("프레임 전체", m.total, target: 16, limit: 33)
                     timingRow("캡처→출력", m.latency, target: nil, limit: nil)
                 }
@@ -247,11 +261,15 @@ private struct MetricsPanel: View {
     private func copyReport() {
         guard let m = controller.metrics else { return }
         let s = controller.settings
+        let p = s.params
+        func v(_ x: Float) -> Int { Int((x * 100).rounded()) }
         let title = String(
-            format: "NoMakeUp 측정 (%@) — 얼굴 찾기 %d프레임마다 · 랜드마크 %d프레임마다 · 평활 %@ (%.1fHz, beta %.1f) · 얼굴 폭 %d · 눈 %d",
+            format: "NoMakeUp 측정 (%@) — 얼굴 찾기 %d프레임마다 · 랜드마크 %d프레임마다 · 평활 %@ (%.1fHz, beta %.1f)",
             controller.buildConfiguration, s.redetectInterval, s.landmarkEveryNFrames,
-            s.smoothingEnabled ? "켬" : "끔", s.smoothing.minCutoff, s.smoothing.beta,
-            Int(s.params.faceWidth * 100), Int(s.params.eyeSize * 100))
+            s.smoothingEnabled ? "켬" : "끔", s.smoothing.minCutoff, s.smoothing.beta)
+            + "\n형태: 얼굴 폭 \(v(p.faceWidth)) · 턱 길이 \(v(p.chinLength)) · 턱선 \(v(p.jawline)) · 눈 \(v(p.eyeSize))"
+            + " · 입 폭 \(v(p.mouthWidth)) · 입 크기 \(v(p.mouthSize))"
+            + "\n피부: 보정 \(v(p.skinSmooth)) · 밝기 \(v(p.skinBrightness)) · 톤 \(v(p.skinTone)) · 혈색 \(v(p.skinRedness))"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(m.report(title: title), forType: .string)
     }

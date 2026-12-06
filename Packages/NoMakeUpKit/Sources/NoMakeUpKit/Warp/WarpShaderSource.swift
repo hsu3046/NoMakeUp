@@ -1,12 +1,19 @@
 // Metal 변형 셰이더 소스. 실행 시 컴파일한다 (SwiftPM·Xcode 어느 빌드에서도 같은 경로로 동작하도록).
 // 수식은 WarpField.sourcePoint(for:) 와 반드시 같아야 한다 — 골든 테스트가 둘을 비교한다.
+// 피부 보정의 마지막 적용도 여기서 한다: 원본 좌표 p 에서 1/4 해상도 계수(T0·T1)를 읽는다 (SkinShaderSource).
 
 enum WarpShaderSource {
     static let kernelName = "warpKernel"
 
-    static let source = """
+    static let source = header + SkinShaderSource.common + warp + SkinShaderSource.kernels
+
+    private static let header = """
     #include <metal_stdlib>
     using namespace metal;
+
+    """
+
+    private static let warp = """
 
     // a = (center.x, center.y, radius, kind) / b = (vector.x, vector.y, 0, 0)
     struct WarpOp { float4 a; float4 b; };
@@ -15,13 +22,20 @@ enum WarpShaderSource {
         float2 size;        // 원본 텍스처 크기 (픽셀)
         float2 boundsMin;   // 영향 범위. 밖은 항등
         float2 boundsMax;
-        uint scaleCount;    // ops[0 ..< scaleCount] = scale
-        uint moveCount;     // 그 뒤 moveCount 개 = move
+        uint sequentialCount; // ops[0 ..< sequentialCount] = scale(1)·shift(2), 차례로 적용
+        uint moveCount;       // 그 뒤 moveCount 개 = move, 가중 평균 합성
+        uint skinEnabled;     // 0 이면 피부 단계 없이 색을 그대로 쓴다
+        float smoothAmount;
+        float brightness;
+        float tone;
+        float redness;
     };
 
     kernel void warpKernel(texture2d<float, access::sample> src [[texture(0)]],
                            texture2d<float, access::write> dst [[texture(1)]],
                            constant WarpUniforms& u [[buffer(0)]],
+                           texture2d<float, access::sample> coefA [[texture(2)]],  // (평균 a, 마스크)
+                           texture2d<float, access::sample> coefB [[texture(3)]],  // (평균 b, 0)
                            constant WarpOp* ops [[buffer(1)]],
                            uint2 gid [[thread_position_in_grid]])
     {
@@ -31,21 +45,25 @@ enum WarpShaderSource {
         float2 x = float2(gid) + 0.5;
         float2 p = x;
         if (all(x >= u.boundsMin) && all(x <= u.boundsMax)) {
-            for (uint i = 0; i < u.scaleCount; i++) {
+            for (uint i = 0; i < u.sequentialCount; i++) {
                 float2 c = ops[i].a.xy;
                 float r = ops[i].a.z;
                 float2 d = p - c;
                 float r2 = dot(d, d) / (r * r);
                 if (r2 < 1.0) {
                     float f = (1.0 - r2) * (1.0 - r2);
-                    float k = 1.0 - 1.0 / ops[i].b.x;
-                    p = c + d * (1.0 - k * f);
+                    if (ops[i].a.w == 1.0) {          // scale
+                        float k = 1.0 - 1.0 / ops[i].b.x;
+                        p = c + d * (1.0 - k * f);
+                    } else {                          // shift
+                        p -= f * ops[i].b.xy;
+                    }
                 }
             }
             float2 acc = float2(0.0);
             float wsum = 0.0;
             float wmax = 0.0;
-            for (uint i = u.scaleCount; i < u.scaleCount + u.moveCount; i++) {
+            for (uint i = u.sequentialCount; i < u.sequentialCount + u.moveCount; i++) {
                 float2 d = p - ops[i].a.xy;
                 float r = ops[i].a.z;
                 float r2 = dot(d, d) / (r * r);
@@ -58,7 +76,22 @@ enum WarpShaderSource {
             }
             if (wsum > 0.0) { p -= acc / wsum * wmax; }
         }
-        dst.write(src.sample(linearSampler, p / u.size), gid);
+        float2 uv = p / u.size;
+        float4 color = src.sample(linearSampler, uv);
+        if (u.skinEnabled != 0) {
+            float4 ca = coefA.sample(linearSampler, uv);
+            float m = ca.a;
+            if (m > 0.002) {
+                float3 c = color.rgb;
+                if (u.smoothAmount > 0.0) {
+                    float3 q = ca.rgb * c + coefB.sample(linearSampler, uv).rgb;
+                    c = mix(c, q, clamp(u.smoothAmount * m, 0.0, 1.0));
+                }
+                color.rgb = skinColor(c, m, u.brightness, u.tone, u.redness);
+            }
+        }
+        dst.write(color, gid);
     }
+
     """
 }

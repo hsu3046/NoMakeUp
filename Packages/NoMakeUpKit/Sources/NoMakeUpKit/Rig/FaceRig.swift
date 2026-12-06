@@ -7,6 +7,20 @@ public struct EyeInfo: Sendable, Equatable {
     public var center: Vec2
     /// 눈 윤곽 점들의 중심에서 가장 먼 점까지의 거리 (픽셀).
     public var halfWidth: Float
+    /// 눈 윤곽 (닫힌 다각형). 피부 마스크에서 뺀다.
+    public var outline: [Vec2] = []
+}
+
+public struct MouthInfo: Sendable, Equatable {
+    /// 바깥 입술 윤곽의 무게중심.
+    public var center: Vec2
+    /// 화면 왼쪽 / 오른쪽 입꼬리 (눈 축 방향 양 끝 점).
+    public var leftCorner: Vec2
+    public var rightCorner: Vec2
+    /// 입꼬리 사이 거리의 절반 (눈 축 방향).
+    public var halfWidth: Float
+    /// 바깥 입술 윤곽 (닫힌 다각형).
+    public var outline: [Vec2]
 }
 
 public struct FaceRig: Sendable {
@@ -27,6 +41,11 @@ public struct FaceRig: Sendable {
     public var noseRight: Vec2
     public var noseTip: Vec2
     public var chin: Vec2
+    /// 입. 랜드마크에 입술이 없으면 nil.
+    public var mouth: MouthInfo?
+    /// 화면 왼쪽 / 오른쪽 눈썹 (열린 선). 없으면 빈 배열.
+    public var leftBrow: [Vec2] = []
+    public var rightBrow: [Vec2] = []
     /// -1 ~ 1. 코끝이 윤곽 좌우 끝 중 어느 쪽에 가까운지. 0 이면 정면.
     /// 양수면 화면 왼쪽 윤곽이 코에 가깝다(그쪽이 덜 보인다).
     public var yaw: Float
@@ -84,6 +103,21 @@ public enum RigBuilder {
         let noseLeft = nose.min { lateral($0) < lateral($1) } ?? noseTip - eyeAxis * iod * 0.18
         let noseRight = nose.max { lateral($0) < lateral($1) } ?? noseTip + eyeAxis * iod * 0.18
 
+        var mouth: MouthInfo?
+        if let lips = raw.regions[.outerLips], lips.count >= 4 {
+            let left = lips.min { lateral($0) < lateral($1) }!
+            let right = lips.max { lateral($0) < lateral($1) }!
+            mouth = MouthInfo(center: lips.centroid, leftCorner: left, rightCorner: right,
+                              halfWidth: simd_dot(right - left, eyeAxis) / 2, outline: lips)
+        }
+
+        // 눈썹: Vision 의 left/right 명명 대신 화면 x 로 정한다
+        var leftBrow = raw.regions[.leftEyebrow] ?? []
+        var rightBrow = raw.regions[.rightEyebrow] ?? []
+        if !leftBrow.isEmpty, !rightBrow.isEmpty, lateral(leftBrow.centroid) > lateral(rightBrow.centroid) {
+            swap(&leftBrow, &rightBrow)
+        }
+
         let leftWidth = simd_dot(noseTip - contour[0], eyeAxis)
         let rightWidth = simd_dot(contour[contour.count - 1] - noseTip, eyeAxis)
         let yaw = (rightWidth - leftWidth) / max(rightWidth + leftWidth, 1e-3)
@@ -92,12 +126,13 @@ public enum RigBuilder {
             eyeMid: eyeMid, eyeAxis: eyeAxis, downAxis: downAxis, iod: iod,
             contour: contour, leftEye: left, rightEye: right,
             noseLeft: noseLeft, noseRight: noseRight, noseTip: noseTip, chin: chin,
+            mouth: mouth, leftBrow: leftBrow, rightBrow: rightBrow,
             yaw: max(-1, min(1, yaw)), confidence: raw.confidence)
     }
 
     static func eyeInfo(_ points: [Vec2]) -> EyeInfo {
         let center = points.centroid
         let halfWidth = points.map { simd_distance($0, center) }.max() ?? 0
-        return EyeInfo(center: center, halfWidth: halfWidth)
+        return EyeInfo(center: center, halfWidth: halfWidth, outline: points)
     }
 }
