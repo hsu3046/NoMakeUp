@@ -93,15 +93,80 @@ struct PlannerTests {
         }
     }
 
-    @Test("턱선 V라인: 아래턱 옆면이 안쪽으로, 볼 윗부분·턱 끝은 거의 그대로")
-    func jawlineTapers() {
-        let ops = WarpPlanner.plan(rig: rig, params: BeautyParams(jawline: 1))
-        #expect(!ops.isEmpty)
+    @Test("턱선 −: 턱 모서리는 안으로, 턱 끝 옆은 그대로, 모서리~턱 끝이 곧아진다 (V 가 아니라 각)")
+    func jawlineSlimsWithAngle() {
+        let tuning = WarpTuning()
         let chinDepth = rig.chin.y - rig.eyeMid.y
-        for op in ops {
-            let t = (op.center.y - rig.eyeMid.y) / chinDepth
-            #expect(t > 0.4 && t < 0.97, "턱 모서리 띠 밖 (t=\(t))")
-            #expect((op.center.x - rig.eyeMid.x) * op.vector.x < 0, "중심 쪽이어야 한다")
+        let shifts = WarpPlanner.jawLateralShifts(rig: rig, jaw: -1, chinDepth: chinDepth, tuning: tuning)
+        var straightBefore: Float = 0, straightAfter: Float = 0
+        for (i, p) in rig.contour.enumerated() {
+            let t = (p.y - rig.eyeMid.y) / chinDepth
+            let outward: Float = p.x < rig.eyeMid.x ? -1 : 1
+            if t < 0.35 || t >= tuning.jawChinDepth {
+                #expect(shifts[i] == 0, "관자놀이 쪽과 턱 끝은 움직이지 않는다 (t=\(t))")
+            } else {
+                #expect(shifts[i] * outward < 0, "갸름: 안쪽으로 (t=\(t))")
+            }
+        }
+        // 곧음: 모서리~턱 끝 옆 사이 점들이 둘을 잇는 선에서 벗어난 정도가 줄어든다 (한쪽만 본다)
+        let side = rig.contour.enumerated().filter { $0.element.x < rig.eyeMid.x }
+        func lateralAt(_ points: [(Int, Vec2)], _ depth: Float) -> Float {
+            for k in 1..<points.count {
+                let (a, b) = (points[k - 1].1, points[k].1)
+                let (da, db) = ((a.y - rig.eyeMid.y) / chinDepth, (b.y - rig.eyeMid.y) / chinDepth)
+                if da <= depth && depth <= db { return a.x + (b.x - a.x) * (depth - da) / (db - da) }
+            }
+            return .nan
+        }
+        let before = side.map { ($0.offset, $0.element) }
+        let after = side.map { ($0.offset, $0.element + Vec2(shifts[$0.offset], 0)) }
+        // 목표 현: 원래 모서리를 안으로 maxJawCornerMove 옮긴 점 → 원래 턱 끝 옆 점 (왼쪽이라 안쪽 = +x)
+        let g0 = lateralAt(before, tuning.jawCornerDepth), c0 = lateralAt(before, tuning.jawChinDepth)
+        for (points, isAfter) in [(before, false), (after, true)] {
+            let g = isAfter ? g0 + tuning.maxJawCornerMove * rig.iod : g0, c = c0
+            var worst: Float = 0
+            for (_, p) in points {
+                let t = (p.y - rig.eyeMid.y) / chinDepth
+                guard t > tuning.jawCornerDepth, t < tuning.jawChinDepth else { continue }
+                let chord = g + (c - g) * (t - tuning.jawCornerDepth) / (tuning.jawChinDepth - tuning.jawCornerDepth)
+                worst = max(worst, abs(p.x - chord))
+            }
+            if isAfter { straightAfter = worst } else { straightBefore = worst }
+        }
+        #expect(straightBefore > 3, "합성 윤곽은 둥글다")
+        #expect(straightAfter < 0.5, "펴진 뒤 현에서 벗어남 \(straightAfter)px")
+    }
+
+    @Test("턱선 +: 턱 모서리가 밖으로, 턱 끝은 그대로")
+    func jawlineWidens() {
+        let chinDepth = rig.chin.y - rig.eyeMid.y
+        let shifts = WarpPlanner.jawLateralShifts(rig: rig, jaw: 1, chinDepth: chinDepth, tuning: WarpTuning())
+        // 모서리(깊이 0.62) 바로 위 점은 바깥으로
+        let corner = rig.contour.indices.filter {
+            let t = (rig.contour[$0].y - rig.eyeMid.y) / chinDepth
+            return t > 0.45 && t <= 0.62
+        }
+        #expect(!corner.isEmpty)
+        for i in corner {
+            let outward: Float = rig.contour[i].x < rig.eyeMid.x ? -1 : 1
+            #expect(shifts[i] * outward > 0)
+        }
+        let chinIndex = rig.contour.firstIndex { simd_distance($0, rig.chin) < 0.01 }!
+        #expect(shifts[chinIndex] == 0)
+    }
+
+    @Test("얼굴 크기: −면 얼굴 전체가 작아지고 +면 커진다 (눈 사이·턱까지 함께)")
+    func faceSizeScalesWholeFace() {
+        for sign: Float in [-1, 1] {
+            let ops = WarpPlanner.plan(rig: rig, params: BeautyParams(faceSize: sign))
+            #expect(ops.count == 1 && ops[0].kind == .scale)
+            let field = WarpField(ops: ops)
+            let center = ops[0].center
+            // 작게(−) 면 출력의 턱 자리 내용은 원본의 더 바깥(중심에서 먼 곳)에서 온다
+            let chinSource = field.sourcePoint(for: rig.chin)
+            #expect((simd_distance(chinSource, center) - simd_distance(rig.chin, center)) * sign < -3)
+            let eyes = simd_distance(field.sourcePoint(for: rig.leftEye.center), field.sourcePoint(for: rig.rightEye.center))
+            #expect((eyes - rig.iod) * sign < -3)
         }
     }
 
@@ -153,10 +218,11 @@ struct WarpFieldTests {
               BeautyParams(faceWidth: -1, eyeSize: 1), BeautyParams(faceWidth: 1, eyeSize: -1),
               BeautyParams(faceWidth: -1, eyeSize: -1), BeautyParams(faceWidth: 1, eyeSize: 1),
               // 형태 슬라이더 전부 극단값 (방향 조합 4가지)
-              BeautyParams(faceWidth: -1, chinLength: 1, jawline: 1, eyeSize: 1, mouthWidth: 1, mouthSize: 1),
-              BeautyParams(faceWidth: 1, chinLength: -1, jawline: -1, eyeSize: -1, mouthWidth: -1, mouthSize: -1),
-              BeautyParams(faceWidth: -1, chinLength: -1, jawline: 1, eyeSize: 1, mouthWidth: -1, mouthSize: 1),
-              BeautyParams(faceWidth: 1, chinLength: 1, jawline: -1, eyeSize: -1, mouthWidth: 1, mouthSize: -1),
+              BeautyParams(faceSize: -1, faceWidth: -1, chinLength: 1, jawline: -1, eyeSize: 1, mouthWidth: 1, mouthSize: 1),
+              BeautyParams(faceSize: 1, faceWidth: 1, chinLength: -1, jawline: 1, eyeSize: -1, mouthWidth: -1, mouthSize: -1),
+              BeautyParams(faceSize: 1, faceWidth: -1, chinLength: -1, jawline: -1, eyeSize: 1, mouthWidth: -1, mouthSize: 1),
+              BeautyParams(faceSize: -1, faceWidth: 1, chinLength: 1, jawline: 1, eyeSize: -1, mouthWidth: 1, mouthSize: -1),
+              BeautyParams(faceWidth: -1, jawline: 1), BeautyParams(faceWidth: 1, jawline: -1),
           ])
     func noFolding(params: BeautyParams) throws {
         for roll: Float in [0, 0.35] {

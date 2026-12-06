@@ -3,7 +3,7 @@
 // 연산은 세 종류다.
 //   - move:  중심 근처 내용을 vector 만큼 옮긴다. 여러 move 는 가중 평균으로 합쳐
 //            연산이 촘촘해도 이동량이 겹쳐 커지지 않는다 (윤곽: 얼굴 폭·턱선·턱 길이).
-//   - scale: 중심 기준 확대·축소 (눈, 입).
+//   - scale: 중심 기준 확대·축소 (얼굴 전체, 눈, 입).
 //   - shift: move 와 같은 이동이지만 가중 평균에 섞지 않고 하나씩 차례로 적용한다 (입꼬리).
 //            윤곽 move 와 반대 방향일 때 평균하면 짧은 거리에서 방향이 뒤집혀 압축이 커진다 (D-009).
 // 모두 반경 밖에서는 정확히 0 이라 배경은 바뀌지 않는다.
@@ -13,11 +13,14 @@ import simd
 /// 보정 슬라이더. 0 이 원본. 피부 보정(skinSmooth)만 0 ~ 1, 나머지는 -1 ~ 1.
 public struct BeautyParams: Sendable, Equatable, Codable {
     // MARK: 형태 (변형)
+    /// 음수: 얼굴 전체(이목구비 포함)를 작게, 양수: 크게.
+    public var faceSize: Float = 0
     /// 음수: 얼굴을 좁게, 양수: 넓게.
     public var faceWidth: Float = 0
     /// 양수: 턱을 길게(아래로), 음수: 짧게.
     public var chinLength: Float = 0
-    /// 양수: 아래턱을 턱 끝 쪽으로 모아 갸름하게(V라인), 음수: 넓게.
+    /// 음수: 턱 모서리를 안으로 넣고 모서리~턱 끝을 곧게 펴 갸름하게 (각은 살린다),
+    /// 양수: 턱 모서리를 밖으로 (각진 넓은 턱). 턱 끝 폭은 어느 쪽이든 그대로다.
     public var jawline: Float = 0
     /// 양수: 눈을 크게, 음수: 작게.
     public var eyeSize: Float = 0
@@ -36,9 +39,10 @@ public struct BeautyParams: Sendable, Equatable, Codable {
     /// 양수: 혈색을 더한다, 음수: 붉은기를 줄인다.
     public var skinRedness: Float = 0
 
-    public init(faceWidth: Float = 0, chinLength: Float = 0, jawline: Float = 0, eyeSize: Float = 0,
+    public init(faceSize: Float = 0, faceWidth: Float = 0, chinLength: Float = 0, jawline: Float = 0, eyeSize: Float = 0,
                 mouthWidth: Float = 0, mouthSize: Float = 0,
                 skinSmooth: Float = 0, skinBrightness: Float = 0, skinTone: Float = 0, skinRedness: Float = 0) {
+        self.faceSize = faceSize
         self.faceWidth = faceWidth
         self.chinLength = chinLength
         self.jawline = jawline
@@ -52,7 +56,7 @@ public struct BeautyParams: Sendable, Equatable, Codable {
     }
 
     public var isShapeIdentity: Bool {
-        faceWidth == 0 && chinLength == 0 && jawline == 0 && eyeSize == 0 && mouthWidth == 0 && mouthSize == 0
+        faceSize == 0 && faceWidth == 0 && chinLength == 0 && jawline == 0 && eyeSize == 0 && mouthWidth == 0 && mouthSize == 0
     }
 
     public var isSkinIdentity: Bool {
@@ -72,8 +76,17 @@ public struct WarpTuning: Sendable, Equatable {
     public var maxChinMove: Float = 0.12
     /// 턱 끝 주변 연산의 영향 반경. 작게 잡아 입술이 같이 끌려가지 않게 한다.
     public var chinRadius: Float = 0.40
-    /// 턱선 ±1 에서 아래턱 윤곽점의 최대 이동량.
-    public var maxJawMove: Float = 0.08
+    /// 턱선 ±1 에서 턱 모서리의 이동량.
+    public var maxJawCornerMove: Float = 0.07
+    /// 턱 모서리·턱 끝 옆 점의 깊이 (눈높이 0 → 턱 끝 1). 둘 사이 윤곽을 곧게 편다.
+    public var jawCornerDepth: Float = 0.62
+    public var jawChinDepth: Float = 0.93
+    /// 얼굴 크기 ±1 에서 배율 변화 (0.10 → ×0.90 ~ ×1.10).
+    public var maxFaceScale: Float = 0.10
+    /// 얼굴 크기 연산의 반경. 얼굴(이마~턱)을 넉넉히 덮어야 얼굴이 고르게 줄고 는다.
+    public var faceScaleRadius: Float = 2.2
+    /// 얼굴 크기의 중심: 추정 이마 꼭대기(눈높이 위 이만큼)와 턱 끝의 가운데.
+    public var foreheadHeight: Float = 0.75
     /// 한 윤곽점 연산의 이동량 상한 (반경 대비). 여러 슬라이더를 함께 올려도 접히지 않게.
     public var maxMoveToRadius: Float = 0.40
     /// 눈 크기 +1 에서 눈 중심 배율 증가분 (0.22 → ×1.22).
@@ -134,6 +147,16 @@ public enum WarpPlanner {
         func slider(_ v: Float) -> Float { max(-1, min(1, v)) }
         var ops: [WarpOp] = []
         let iod = rig.iod
+        let chinDepth = max(simd_dot(rig.chin - rig.eyeMid, rig.downAxis), 1)
+
+        // 얼굴 전체 크기: 차례로 적용하는 연산 중 맨 앞.
+        // 역방향 매핑에서 먼저 되돌려야 뒤 연산들이 원래 랜드마크 자리에서 계산된다.
+        let faceFactor = 1 + slider(params.faceSize) * tuning.maxFaceScale * gain
+        if abs(faceFactor - 1) > 1e-3 {
+            let center = rig.eyeMid + rig.downAxis * ((chinDepth - tuning.foreheadHeight * iod) / 2)
+            ops.append(WarpOp(kind: .scale, center: center, radius: tuning.faceScaleRadius * iod,
+                              vector: Vec2(faceFactor, 0)))
+        }
 
         // 눈 크기
         let eyeFactor = 1 + slider(params.eyeSize) * tuning.maxEyeScale * gain
@@ -165,13 +188,13 @@ public enum WarpPlanner {
         // 윤곽: 얼굴 폭·턱선·턱 길이를 윤곽점 하나당 연산 하나로 합친다.
         // (같은 자리에 연산을 따로 두면 move 합성이 가중 평균이라 서로 효과를 깎는다)
         let inward = -slider(params.faceWidth) // +1 = 최대로 좁힘
-        let jaw = slider(params.jawline)       // +1 = 최대로 갸름
+        let jaw = slider(params.jawline)       // -1 = 갸름, +1 = 넓게
         let chin = slider(params.chinLength)   // +1 = 최대로 길게
         if inward != 0 || jaw != 0 || chin != 0 {
-            let chinDepth = max(simd_dot(rig.chin - rig.eyeMid, rig.downAxis), 1)
+            let jawShifts = jawLateralShifts(rig: rig, jaw: jaw, chinDepth: chinDepth, tuning: tuning)
             let sides = rig.sideWidths
             let averageSide = max((sides.left + sides.right) / 2, 1)
-            for point in rig.contour {
+            for (index, point) in rig.contour.enumerated() {
                 // t: 눈높이 0 → 턱 끝 1
                 let t = simd_dot(point - rig.eyeMid, rig.downAxis) / chinDepth
                 let lateral = simd_dot(point - rig.eyeMid, rig.eyeAxis)
@@ -181,15 +204,15 @@ public enum WarpPlanner {
 
                 // 얼굴 폭: 눈높이 아래에서 시작해 턱 끝 직전에서 사라지는 띠 (턱 끝은 움직이지 않는다)
                 let widthBand = smoothstep(0.0, 0.3, t) * (1 - smoothstep(0.75, 1.0, t))
-                // 턱선: 턱 모서리(아래턱 옆면) 띠. 턱 끝 직전에서 사라진다
-                let jawBand = smoothstep(0.4, 0.65, t) * (1 - smoothstep(0.8, 0.97, t))
                 // 턱 길이: 턱 끝 근처만
                 let chinBand = smoothstep(0.82, 0.97, t)
 
-                var vector = towardCenter * (inward * tuning.maxContourMove * widthBand
-                                             + jaw * tuning.maxJawMove * jawBand) * visibility
+                var vector = towardCenter * (inward * tuning.maxContourMove * widthBand) * visibility
                 vector += rig.downAxis * (chin * tuning.maxChinMove * chinBand)
-                vector *= iod * gain
+                vector *= iod
+                // 턱선: 픽셀 단위로 미리 계산한 가로 이동
+                vector += rig.eyeAxis * (jawShifts[index] * visibility)
+                vector *= gain
 
                 let radius = (tuning.contourRadius + (tuning.chinRadius - tuning.contourRadius) * chinBand) * iod
                 let length = simd_length(vector)
@@ -200,5 +223,56 @@ public enum WarpPlanner {
             }
         }
         return ops
+    }
+
+    /// 턱선: 윤곽점마다의 가로(눈 축 방향) 이동량, 픽셀. 양수 = 화면 오른쪽.
+    ///
+    /// 단순히 아래턱을 안으로 당기면 턱 끝으로 모이는 V 가 된다. 대신 각 쪽에서
+    ///   G = 턱 모서리 (깊이 jawCornerDepth), C = 턱 끝 옆 (깊이 jawChinDepth)
+    /// 를 잡고, G 를 안(−)·밖(+)으로 옮긴 G' 에서 C 까지 윤곽을 곧은 선(현)으로 편다.
+    /// G 위쪽은 G 의 이동을 따라 서서히, C 아래(턱 끝)는 움직이지 않는다.
+    /// 그래서 모서리 각과 턱 끝 폭이 남은 "각 있는" 턱선이 된다.
+    static func jawLateralShifts(rig: FaceRig, jaw: Float, chinDepth: Float, tuning: WarpTuning) -> [Float] {
+        var shifts = [Float](repeating: 0, count: rig.contour.count)
+        guard jaw != 0, rig.contour.count >= 5 else { return shifts }
+        func depth(_ p: Vec2) -> Float { simd_dot(p - rig.eyeMid, rig.downAxis) / chinDepth }
+        func lateral(_ p: Vec2) -> Float { simd_dot(p - rig.eyeMid, rig.eyeAxis) }
+        let chinIndex = rig.contour.indices.max { depth(rig.contour[$0]) < depth(rig.contour[$1]) }!
+
+        // 각 쪽: 위(관자놀이) → 턱 끝 순서의 인덱스
+        let sides = [Array((0...chinIndex)), Array((chinIndex..<rig.contour.count).reversed())]
+        for side in sides where side.count >= 3 {
+            /// 깊이 target 에서의 윤곽 가로 위치 (이웃 두 점 보간). 깊이가 단조가 아니면 처음 넘는 구간.
+            func lateralAt(_ target: Float) -> Float? {
+                for k in 1..<side.count {
+                    let a = rig.contour[side[k - 1]], b = rig.contour[side[k]]
+                    let da = depth(a), db = depth(b)
+                    if da <= target && target <= db && db > da {
+                        let f = (target - da) / (db - da)
+                        return lateral(a) + (lateral(b) - lateral(a)) * f
+                    }
+                }
+                return nil
+            }
+            guard let gLat = lateralAt(tuning.jawCornerDepth), let cLat = lateralAt(tuning.jawChinDepth) else { continue }
+            let outward: Float = gLat < 0 ? -1 : 1
+            let cornerShift = (jaw < 0 ? -1 : 1) * outward * tuning.maxJawCornerMove * rig.iod
+            let gTarget = gLat + cornerShift
+            let amount = abs(jaw)
+            for index in side {
+                let p = rig.contour[index]
+                let t = depth(p)
+                let lat = lateral(p)
+                var target = lat
+                if t <= tuning.jawCornerDepth {
+                    target = lat + cornerShift * smoothstep(0.35, tuning.jawCornerDepth, t)
+                } else if t < tuning.jawChinDepth {
+                    let f = (t - tuning.jawCornerDepth) / (tuning.jawChinDepth - tuning.jawCornerDepth)
+                    target = gTarget + (cLat - gTarget) * f
+                }
+                shifts[index] = (target - lat) * amount
+            }
+        }
+        return shifts
     }
 }

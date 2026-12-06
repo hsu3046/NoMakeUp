@@ -87,9 +87,10 @@ struct ContentView: View {
                     .controlSize(.small)
             }
             Text("형태").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            SliderRow(title: "얼굴 크기", hint: "− 작게 · + 크게 (이목구비 포함)", value: $controller.settings.params.faceSize)
             SliderRow(title: "얼굴 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.faceWidth)
             SliderRow(title: "턱 길이", hint: "− 짧게 · + 길게", value: $controller.settings.params.chinLength)
-            SliderRow(title: "턱선", hint: "− 넓게 · + 갸름하게 (V라인)", value: $controller.settings.params.jawline)
+            SliderRow(title: "턱선", hint: "− 갸름하게 (각 유지) · + 넓게 (각진 턱)", value: $controller.settings.params.jawline)
             SliderRow(title: "눈 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.eyeSize)
             SliderRow(title: "입 폭", hint: "− 좁게 · + 넓게", value: $controller.settings.params.mouthWidth)
             SliderRow(title: "입 크기", hint: "− 작게 · + 크게", value: $controller.settings.params.mouthSize)
@@ -267,7 +268,7 @@ private struct MetricsPanel: View {
             format: "NoMakeUp 측정 (%@) — 얼굴 찾기 %d프레임마다 · 랜드마크 %d프레임마다 · 평활 %@ (%.1fHz, beta %.1f)",
             controller.buildConfiguration, s.redetectInterval, s.landmarkEveryNFrames,
             s.smoothingEnabled ? "켬" : "끔", s.smoothing.minCutoff, s.smoothing.beta)
-            + "\n형태: 얼굴 폭 \(v(p.faceWidth)) · 턱 길이 \(v(p.chinLength)) · 턱선 \(v(p.jawline)) · 눈 \(v(p.eyeSize))"
+            + "\n형태: 얼굴 크기 \(v(p.faceSize)) · 얼굴 폭 \(v(p.faceWidth)) · 턱 길이 \(v(p.chinLength)) · 턱선 \(v(p.jawline)) · 눈 \(v(p.eyeSize))"
             + " · 입 폭 \(v(p.mouthWidth)) · 입 크기 \(v(p.mouthSize))"
             + "\n피부: 보정 \(v(p.skinSmooth)) · 밝기 \(v(p.skinBrightness)) · 톤 \(v(p.skinTone)) · 혈색 \(v(p.skinRedness))"
         NSPasteboard.general.clearContents()

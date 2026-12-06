@@ -18,7 +18,7 @@ let usage = """
   --every N            랜드마크 주기 (기본 1 = 매 프레임)
   --face-width V       -100 ~ 100 (기본 -50)
   --eye V              -100 ~ 100 (기본 50)
-  --chin V --jaw V --mouth-width V --mouth-size V    -100 ~ 100 (기본 0)
+  --face-size V --chin V --jaw V --mouth-width V --mouth-size V    -100 ~ 100 (기본 0)
   --skin V             피부 보정 0 ~ 100 (기본 0)
   --brightness V --tone V --redness V                 -100 ~ 100 (기본 0)
   --no-smooth          평활 끔
@@ -61,7 +61,7 @@ func runSynthetic() throws {
     guard let rig = RigBuilder.build(from: SyntheticFace.landmarks(eyeMid: Vec2(960, 470), iod: 230)) else {
         throw VideoFileReaderError.cannotRead("합성 리그 실패")
     }
-    let allShape = BeautyParams(faceWidth: -1, chinLength: 1, jawline: 1, eyeSize: 1, mouthWidth: 1, mouthSize: 1)
+    let allShape = BeautyParams(faceSize: -1, faceWidth: -1, chinLength: 1, jawline: -1, eyeSize: 1, mouthWidth: 1, mouthSize: 1)
     var allBoth = allShape
     allBoth.skinSmooth = 1; allBoth.skinBrightness = 0.5; allBoth.skinTone = 0.5; allBoth.skinRedness = -0.5
     let cases: [(String, BeautyParams)] = [
@@ -146,7 +146,7 @@ do {
             (takeValue(flag).flatMap(Float.init) ?? fallback) / 100
         }
         base.params = BeautyParams(
-            faceWidth: percent("--face-width", -50), chinLength: percent("--chin"), jawline: percent("--jaw"),
+            faceSize: percent("--face-size"), faceWidth: percent("--face-width", -50), chinLength: percent("--chin"), jawline: percent("--jaw"),
             eyeSize: percent("--eye", 50), mouthWidth: percent("--mouth-width"), mouthSize: percent("--mouth-size"),
             skinSmooth: percent("--skin"), skinBrightness: percent("--brightness"),
             skinTone: percent("--tone"), skinRedness: percent("--redness"))
