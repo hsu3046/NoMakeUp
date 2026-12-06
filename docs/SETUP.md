@@ -22,6 +22,12 @@ open build/DerivedData/Build/Products/Release/NoMakeUp.app
 ```
 
 - **성능 수치는 Release 빌드에서만 믿는다.** Debug 는 직접 작성한 Swift 루프만 수십 배 느려져 병목을 잘못 짚게 된다. Xcode 의 Run 도 이 프로젝트에서는 Release 로 설정해 두었다 (`project.yml` 의 scheme). HUD 오른쪽 위에 빌드 종류가 표시된다.
+- **아이콘이 안 보이거나 예전 것으로 보이면** 번들은 정상이고 시스템 아이콘 캐시 문제다. 다시 빌드해도 `.app` 폴더 자체의 수정 시각은 안 바뀌어 캐시가 갱신되지 않는다. 앱을 종료하고 아래를 실행한 뒤 다시 연다.
+
+```bash
+touch build/DerivedData/Build/Products/Release/NoMakeUp.app && /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f build/DerivedData/Build/Products/Release/NoMakeUp.app
+```
+
 - `PATH` 를 앞에 두는 이유: MacPorts/Homebrew 의 rsync 가 PATH 앞에 있으면 Xcode 의 일부 단계가 실패한다 (현재 빌드에는 영향 없음, 아카이브 시 필요).
 
 ## 테스트
