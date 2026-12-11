@@ -43,6 +43,11 @@ final class PreviewController {
         didSet {
             pipeline?.settings = settings
             if settings.params != oldValue.params { presetStore.saveLast(settings.params) }
+            if settings.tuning.yawFadeStart != oldValue.tuning.yawFadeStart
+                || settings.tuning.yawFadeEnd != oldValue.tuning.yawFadeEnd {
+                UserDefaults.standard.set([settings.tuning.yawFadeStart, settings.tuning.yawFadeEnd],
+                                          forKey: Self.yawFadeKey)
+            }
         }
     }
     /// 이름 순. presetStore 를 바꾼 뒤 다시 읽어 화면에 알린다.
@@ -58,6 +63,8 @@ final class PreviewController {
         }
     }
     private static let lockFrameRateKey = "lockFrameRate"
+    /// 옆얼굴 감쇠 기준 [시작, 끝] — 개발자 기능 슬라이더 값을 다음 실행에도 유지 (D-018)
+    private static let yawFadeKey = "yawFade"
     /// 가상 카메라 설치 상태 (시스템 확장)
     let installer = VirtualCameraInstaller()
     /// 확장의 싱크 스트림에 연결되어 프레임을 보내는 중인지. 바뀔 때만 대입한다.
@@ -74,6 +81,11 @@ final class PreviewController {
     init() {
         // init 안의 대입은 didSet 을 부르지 않는다 (파이프라인은 start 에서 settings 를 받는다)
         if let last = presetStore.lastParams { settings.params = last }
+        if let fade = UserDefaults.standard.array(forKey: Self.yawFadeKey) as? [Float], fade.count == 2,
+           fade.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }) {
+            settings.tuning.yawFadeStart = fade[0]
+            settings.tuning.yawFadeEnd = max(fade[1], fade[0])
+        }
         presets = presetStore.presets
         presetMessage = presetStore.loadError
     }

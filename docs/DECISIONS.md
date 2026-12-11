@@ -186,3 +186,13 @@
 - MediaPipe: [Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker)
 - 제품: [WarmCam](https://apps.apple.com/app/id6778601602) · [CosmeCam](https://apps.apple.com/jp/app/cosmecam/id1598762752?l=en-US) · [Filter On Me](https://www.filteronme.com/webcam-filters) · [AlternativeTo: FilterOnMe](https://alternativeto.net/software/filteronme/about) · [Streamfog](https://streamfog.com/beauty/)
 - 글: [DEV Community 리뷰](https://dev.to/rajeshkumaryadavdotcom/developers-can-also-look-better-on-ms-teams-ag3) · [HackerNoon: beauty filters](https://hackernoon.com/beauty-filters-are-a-computer-vision-problem-not-a-makeup-problem) · [Syndicode: face morphing with Metal](https://syndicode.com/blog/computer-vision-on-mobile/) · [TechCrunch: Meet portrait touch-up](https://techcrunch.com/2023/10/19/google-meet-now-lets-you-apply-a-skin-smoothing-effect-with-its-new-portrait-touch-up-mode)
+
+## D-018. 옆얼굴 형태 보정 감쇠는 완전한 옆얼굴에서만 — 확정 (2026-12-11)
+
+- **문제**: 정면에서만 턱선 등이 보정되고 살짝 옆을 보면 약해졌다.
+- **실측** (PHASE0 측정 9): 감쇠 구간 yaw 0.35~0.65 (폭 비 2~4.7배) 가 실제로는 약 12°~25° 였고 30° 에서 보정 0%. 30° 에서도 턱선 점은 양쪽 모두 얼굴을 따라갔다 → 원인은 인식이 아니라 기준.
+- **조정**: 개발자 기능에 감쇠 시작·끝 슬라이더를 두고 사용자가 직접 돌려 봄. 끝까지(0.95/1.0) 올려도 일그러짐 차이를 느끼지 못함.
+- **결정**: 기본값 0.95 / 1.0. 30~45°(yaw ≈ 0.8~0.98)에서는 보정을 그대로 두고, 코끝이 먼 쪽 윤곽 끝에 닿는 완전한 옆얼굴에서만 끈다 (한쪽 눈·턱선이 가려지면 점이 엉뚱한 곳에 찍혀 배경이 휠 수 있어 안전장치로 남김). 감쇠를 아예 없애는 안은 이 이유로 택하지 않았다.
+- 슬라이더는 남기고 값은 UserDefaults `yawFade` 에 저장 (다음 실행에도 유지). 프리셋에는 넣지 않는다 (얼굴 형태 값이 아니라 장치 기준).
+- 피부·부위 색 보정은 원래 yaw 감쇠가 없다.
+- 테스트: yaw ≈ 0.8 에서 보정 유지, yaw = 1 에서 0, 시작 = 끝 계단.

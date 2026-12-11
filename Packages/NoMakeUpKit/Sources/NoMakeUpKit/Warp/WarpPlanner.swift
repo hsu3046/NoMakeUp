@@ -145,9 +145,11 @@ public struct WarpTuning: Sendable, Equatable {
     public var maxMouthScale: Float = 0.15
     /// 입 크기 연산의 반경 = 입 반폭 × 이 값 (최소 0.3 iod).
     public var mouthScaleRadiusRatio: Float = 1.7
-    /// |yaw| 가 start 부터 줄기 시작해 end 에서 보정이 0 이 된다.
-    public var yawFadeStart: Float = 0.35
-    public var yawFadeEnd: Float = 0.65
+    /// |yaw| 가 start 부터 줄기 시작해 end 에서 보정이 0 이 된다 (D-018).
+    /// 실측상 0.35/0.65 는 약 12°~25° 라 30° 에서 보정이 꺼졌다. 30°(≈0.8) 에서도 턱선 점은 얼굴을 따라가고
+    /// 끝까지 올려도 일그러짐이 안 보여, 완전한 옆얼굴(≈1)에서만 끄는 안전장치로 둔다.
+    public var yawFadeStart: Float = 0.95
+    public var yawFadeEnd: Float = 1.0
 
     public init() {}
 }
