@@ -22,6 +22,7 @@ struct ContentView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) { // 섹션 사이
+                    virtualCameraSection
                     presetSection
                     correctionSection
                     displaySection
@@ -84,6 +85,78 @@ struct ContentView: View {
         .padding(20)
         .frame(maxWidth: 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: 가상 카메라
+
+    private var virtualCameraSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("가상 카메라").font(.headline)
+            virtualCameraBody
+                .buttonStyle(PanelButtonStyle())
+        }
+        .task { controller.installer.refresh() }
+    }
+
+    @ViewBuilder
+    private var virtualCameraBody: some View {
+        let installer = controller.installer
+        switch installer.state {
+        case .checking:
+            Text("설치 상태를 확인하고 있습니다…").font(.callout).foregroundStyle(.secondary)
+        case .installing:
+            Text("설치를 요청하고 있습니다…").font(.callout).foregroundStyle(.secondary)
+        case .notInstalled:
+            Text("Google Meet·Zoom 등 통화 앱에 보정된 영상을 보내려면 가상 카메라를 설치해 주십시오.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button { installer.install() } label: {
+                Label("가상 카메라 설치", systemImage: "video.badge.plus")
+            }
+        case .needsApplicationsFolder:
+            Text("가상 카메라는 앱이 응용 프로그램 폴더에 있을 때만 설치할 수 있습니다. NoMakeUp 을 응용 프로그램 폴더로 옮긴 후 다시 실행해 주십시오.")
+                .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        case .awaitingApproval:
+            Text("시스템 설정 → 개인정보 보호 및 보안 → 확장 프로그램에서 NoMakeUp 의 카메라 확장을 허용해 주십시오.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button { installer.openExtensionSettings() } label: {
+                    Label("시스템 설정 열기", systemImage: "gearshape")
+                }
+                Button { installer.refresh() } label: {
+                    Label("다시 확인", systemImage: "arrow.clockwise")
+                }
+                .fixedSize()
+            }
+        case .needsReboot:
+            Text("Mac 을 재시동한 후 사용할 수 있습니다.").font(.callout).foregroundStyle(.orange)
+        case .failed(let message):
+            Text(message).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Button { installer.install() } label: {
+                Label("다시 설치", systemImage: "arrow.clockwise")
+            }
+        case .installed:
+            switch controller.virtualCameraStatus {
+            case .sending:
+                Label("통화 앱의 카메라 목록에서 'NoMakeUp Camera' 를 선택해 주십시오.", systemImage: "checkmark.circle.fill")
+                    .font(.callout).foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
+            case .notFound where installer.installedDuringSession:
+                // 실행 중인 앱은 설치 뒤에 생긴 카메라 장치를 보지 못한다 → 다시 실행해야 연결된다
+                Label("설치가 완료되었습니다. 앱을 다시 실행하면 가상 카메라에 연결됩니다.", systemImage: "arrow.clockwise.circle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                Button { installer.relaunch() } label: {
+                    Label("앱 다시 실행", systemImage: "arrow.clockwise")
+                }
+            case .notFound:
+                Label("설치되었습니다. 카메라 확장 연결을 기다리고 있습니다.", systemImage: "hourglass")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            Button { installer.install() } label: {
+                Label("다시 설치", systemImage: "arrow.clockwise")
+            }
+        }
     }
 
     // MARK: 조절

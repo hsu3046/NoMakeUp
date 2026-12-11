@@ -18,6 +18,7 @@ targets:
     platform: macOS
     sources:
       - path: App
+      - path: Shared
       # 앱 아이콘 (Icon Composer 형식). 폴더지만 파일 하나로 리소스에 넣어야 Xcode 가 아이콘으로 컴파일한다
       - path: assets/icon.icon
         type: file
@@ -25,7 +26,12 @@ targets:
     dependencies:
       - package: NoMakeUpKit
         product: NoMakeUpKit
-    # 서명: 기본 ad-hoc, 개인 팀은 Support/Signing.local.xcconfig (커밋 안 함) 로 덮어쓴다
+      # 카메라 확장은 Contents/Library/SystemExtensions 에 들어간다
+      - target: NoMakeUpCamera
+        embed: true
+        codeSign: true
+    # 서명: 기본 ad-hoc, 개인 팀은 Support/Signing.local.xcconfig (커밋 안 함) 로 덮어쓴다.
+    # 권한 파일도 xcconfig 가 고른다 (NMU_APP_ENTITLEMENTS) — 시스템 확장 설치 권한은 팀 서명에서만 넣을 수 있다
     configFiles:
       Debug: Support/Signing.xcconfig
       Release: Support/Signing.xcconfig
@@ -38,11 +44,6 @@ targets:
         LSApplicationCategoryType: public.app-category.video
         NSHumanReadableCopyright: "© 2026 AIB Inc. (https://www.aib.vote) · GPL-3.0"
         NSCameraUsageDescription: "카메라 영상에서 얼굴 형태를 보정해 미리 보여 줍니다. 영상은 이 Mac 밖으로 보내거나 저장하지 않습니다."
-    entitlements:
-      path: Support/NoMakeUp.entitlements
-      properties:
-        com.apple.security.app-sandbox: true
-        com.apple.security.device.camera: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: space.knowai.nomakeup
@@ -52,6 +53,48 @@ targets:
         SWIFT_STRICT_CONCURRENCY: complete
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: icon
+
+  # 가상 카메라 "NoMakeUp Camera" (Core Media I/O 카메라 확장 = 시스템 확장)
+  NoMakeUpCamera:
+    type: system-extension
+    platform: macOS
+    sources:
+      - path: CameraExtension
+      - path: Shared
+    configFiles:
+      Debug: Support/Signing.xcconfig
+      Release: Support/Signing.xcconfig
+    info:
+      path: Support/CameraExtension-Info.plist
+      properties:
+        # 시스템 확장 종류 판별에 쓰인다 (SYSX). 빠지면 활성화가 "어느 확장 범주에도 속하지 않음"(9)으로 실패
+        CFBundlePackageType: $(PRODUCT_BUNDLE_PACKAGE_TYPE)
+        CFBundleDisplayName: NoMakeUp Camera
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSHumanReadableCopyright: "© 2026 AIB Inc. (https://www.aib.vote) · GPL-3.0"
+        NSSystemExtensionUsageDescription: "NoMakeUp 앱이 보정한 영상을 통화 앱에 카메라로 제공합니다."
+        CMIOExtension:
+          # 서비스 이름은 앱 그룹(아래 권한)으로 시작해야 한다
+          CMIOExtensionMachServiceName: $(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+    entitlements:
+      path: Support/CameraExtension.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.application-groups:
+          - $(TeamIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: space.knowai.nomakeup.camera
+        # 번들 이름 = 번들 ID 여야 활성화된다 (어긋나면 "확장을 찾을 수 없음", Apple DTS)
+        PRODUCT_NAME: $(PRODUCT_BUNDLE_IDENTIFIER)
+        MARKETING_VERSION: 0.0.1
+        CURRENT_PROJECT_VERSION: 1
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_STRICT_CONCURRENCY: complete
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+
 schemes:
   NoMakeUp:
     build:

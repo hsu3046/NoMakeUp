@@ -1,4 +1,7 @@
 // 이 Mac 전용 서명 설정 예시. Signing.local.xcconfig 로 복사해서 팀 ID 를 넣는다 (커밋하지 않음).
-// Apple Development 인증서로 서명하면 빌드가 바뀌어도 카메라 권한이 유지된다.
+// 가상 카메라(시스템 확장)는 유료 Apple Developer 팀 + 프로비저닝 프로파일이 필요하다.
+// 자동 서명이므로 xcodebuild 에 -allowProvisioningUpdates 를 붙인다 (Xcode 에 계정 로그인 필요).
 DEVELOPMENT_TEAM = XXXXXXXXXX
+CODE_SIGN_STYLE = Automatic
 CODE_SIGN_IDENTITY = Apple Development
+NMU_APP_ENTITLEMENTS = Support/NoMakeUp-Team.entitlements

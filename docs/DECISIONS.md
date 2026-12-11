@@ -5,12 +5,13 @@
 
 ---
 
-## D-001. 가상 카메라는 CMIO 카메라 확장으로 만든다 — 제안
+## D-001. 가상 카메라는 CMIO 카메라 확장으로 만든다 — 확정 (2026-12-11)
 
 - **결정**: Core Media I/O 카메라 확장(시스템 확장)으로 "NoMakeUp Camera" 장치를 제공한다.
 - **이유**: Apple 이 문서화한 현행 방식이고 Xcode 에 전용 템플릿이 있다. 통화 앱마다 플러그인을 만들 필요 없이 카메라를 고르는 모든 앱에서 동작한다.
 - **대안**: 통화 앱별 SDK·플러그인(Zoom Apps 등) — 앱마다 따로 만들어야 하고 Meet 에는 해당 경로가 없다.
 - **확인한 사실**: 활성화는 `OSSystemExtensionRequest.activationRequest`, 앱은 `/Applications` 에 있어야 하고 사용자가 시스템 설정에서 승인해야 한다 (Apple 문서).
+- **확인한 사실 (2026-12-11)**: macOS 27.2.1 에서 활성화 성공(`systemextensionsctl list` → `[activated enabled]`), AVFoundation 카메라 목록에 "NoMakeUp Camera" 표시, Google Meet 에서 보정 영상 송출 확인 (사용자 확인).
 
 ## D-002. 얼굴 랜드마크는 Apple Vision 으로 시작하고 교체 가능하게 둔다 — 제안
 
@@ -29,7 +30,7 @@
   - 구현은 Swift async API 대신 동기식 `VNDetectFaceLandmarksRequest` + `VNSequenceRequestHandler` 로 했다. 프레임 처리 큐에서 순서대로 부르고 단계 시간을 재기 쉽기 때문이다. 같은 모델이다.
   - 얼굴 찾기만의 비용이 M1 Pro Release 에서 p50 약 7.7ms (얼굴 없는 영상). 그래서 얼굴 찾기를 N 프레임에 한 번만 하고 사이는 직전 랜드마크로 상자를 만들어 넘기는 추적 모드를 넣었다 (`inputFaceObservations` 가 있으면 Vision 이 얼굴 찾기를 건너뛴다 — 헤더 설명).
 
-## D-003. 보정 파이프라인은 호스트 앱에서 돌리고 확장은 전달만 한다 — 제안
+## D-003. 보정 파이프라인은 호스트 앱에서 돌리고 확장은 전달만 한다 — 확정 (2026-12-11)
 
 - **결정**: 호스트 앱이 실제 카메라를 캡처·보정해 확장의 싱크 스트림에 넣는다.
 - **이유**
@@ -96,9 +97,19 @@
 
 - **이유**: Debug 빌드는 직접 작성한 Swift 루프만 수십 배 느려져 병목을 오진한다 (다른 프로젝트에서 겪은 사례). Xcode 의 Run 기본값이 Debug 이므로 SETUP 문서에 명시한다.
 
-## D-007. 개발 중 서명은 Apple Development 인증서 — 제안
+## D-007. 개발 중 서명은 Apple Development 인증서 + 자동 서명 — 확정 (2026-12-11)
 
-- **이유**: ad-hoc 서명은 빌드마다 서명이 바뀌어 카메라 권한을 매번 다시 묻는다. 시스템 확장 권한도 팀 서명이 필요하다.
+- **이유**: ad-hoc 서명은 빌드마다 서명이 바뀌어 카메라 권한을 매번 다시 묻는다. 시스템 확장 설치 권한(`com.apple.developer.system-extension.install`)은 제한된 권한이라 프로비저닝 프로파일이 있어야 하고, 수동 서명 + 프로파일 없음으로는 앱이 실행되지 않는다.
+- **결정**: `Support/Signing.local.xcconfig`(커밋 안 함) 에서 팀·`CODE_SIGN_STYLE = Automatic`·팀용 권한 파일을 고른다. 빌드는 `-allowProvisioningUpdates`. 기본값(팀 없음)은 ad-hoc + 확장 설치 권한 없는 권한 파일이라 누구나 빌드는 된다.
+- **번들 ID**: `space.knowai.nomakeup` 유지. 바꾸면 샌드박스 컨테이너가 바뀌어 저장된 프리셋과 카메라 권한이 사라진다.
+
+## D-014. 가상 카메라 구현 세부 — 확정 (2026-12-11)
+
+- **장치 식별**: 장치·스트림 UUID 를 고정(`Shared/VirtualCameraIDs.swift`). 앱은 CMIO 장치 UID 와 스트림 이름("NoMakeUp Camera.sink")으로 싱크를 찾는다 — 스트림 순서에 기대지 않는다. 입력 카메라 목록에서는 자기 장치를 뺀다 (자기 출력을 다시 받는 고리 방지).
+- **지연**: 확장은 싱크에서 받은 즉시 소스로 보낸다 (받을 것이 없으면 5ms 뒤 다시). 앱은 싱크 큐에 빈 칸이 있을 때만 넣는다.
+- **겪은 실패 1 — 오류 9 "does not appear to belong to any extension categories"**: 원인은 확장 Info.plist 의 `CFBundlePackageType` 누락 (XcodeGen 의 `info:` 는 이 키를 넣지 않는다. Apple 템플릿은 `$(PRODUCT_BUNDLE_PACKAGE_TYPE)` = SYSX). 키 추가로 해결.
+- **겪은 실패 2 — 설치는 됐는데 앱이 장치를 못 찾음**: 같은 CMIO 조회 코드를 별도 프로세스로 돌리면 장치·싱크가 보였고, 앱을 다시 실행하자 연결됐다. 실행 중인 프로세스는 설치 뒤 생긴 확장 장치를 보지 못한다(정확한 내부 원인은 미확인). 설치 완료 직후 "앱 다시 실행" 버튼으로 대응.
+- **미구현**: 사용 중 통지(통화 앱이 쓸 때만 실제 카메라 켜기), 메뉴바 상주. 지금은 앱이 켜져 있는 동안 계속 보낸다.
 
 ---
 

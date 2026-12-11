@@ -7,7 +7,8 @@ Mac 카메라 영상의 얼굴 형태(얼굴 폭·눈 크기 등)를 실시간 �
 
 - `Packages/NoMakeUpKit` — 파이프라인 전부 (Landmarks → Rig → Warp·Skin → Pipeline, Metrics, Capture) + `nomakeup-bench` 측정 도구 + 테스트
 - `App/` — Phase 0 미리보기 앱 (SwiftUI). `project.yml` 로 `xcodegen generate` (xcodeproj 는 커밋 안 함)
-- 카메라 확장(Phase 1)은 아직 없다
+- `CameraExtension/` — 가상 카메라 "NoMakeUp Camera" (CMIO 시스템 확장). 보정은 안 하고 앱이 싱크에 넣은 프레임을 통화 앱에 전달만 한다 (D-003)
+- `Shared/` — 앱·확장 공용 ID (번들 ID·장치/스트림 UUID·형식). 장치 UUID 를 바꾸면 통화 앱의 카메라 선택이 풀린다
 
 ## 모르면 틀리는 것
 
@@ -23,6 +24,9 @@ Mac 카메라 영상의 얼굴 형태(얼굴 폭·눈 크기 등)를 실시간 �
 - **스레드**: 프레임 처리는 `CameraSource.queue` 직렬 큐 하나. `FacePipeline.settings` 만 잠금으로 보호. UI 관찰 값(`metrics`)은 0.5초마다만 갱신.
 - **얼굴 영상**: `samples/` 와 `*.mov`/`*.mp4` 는 커밋 금지 (.gitignore).
 - **xcodebuild**: `PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH` 를 앞에 둔다 (MacPorts rsync 함정).
+- **가상 카메라 확장**: 번들 이름 = 번들 ID, Info.plist 에 `CFBundlePackageType` SYSX 필수 (XcodeGen 이 안 넣음 → 오류 9). 앱이 `/Applications` 에 있어야 활성화. 확장을 고치면 `scripts/install.sh` 후 앱의 "다시 설치". 실행 중인 앱은 새로 설치된 장치를 못 봐 재실행 필요 (D-014).
+- **서명**: 시스템 확장 설치 권한은 프로파일이 필요 → 팀 서명은 자동 서명 + `-allowProvisioningUpdates`. 권한 파일은 xcconfig 의 `NMU_APP_ENTITLEMENTS` 가 고른다 (ad-hoc 은 확장 권한 없는 파일). 번들 ID 를 바꾸면 프리셋·카메라 권한이 사라진다.
+- **로그**: zsh 에서 `log` 는 내장 명령과 겹친다 → `/usr/bin/log show …`.
 
 ## 검증
 

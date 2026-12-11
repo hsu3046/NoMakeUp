@@ -50,12 +50,18 @@ final class PreviewController {
     /// 프리셋 읽기 실패 안내 (원본은 백업 키에 보관됨).
     private(set) var presetMessage: String?
     var mirrorPreview = true
+    /// 가상 카메라 설치 상태 (시스템 확장)
+    let installer = VirtualCameraInstaller()
+    /// 확장의 싱크 스트림에 연결되어 프레임을 보내는 중인지. 바뀔 때만 대입한다.
+    private(set) var virtualCameraStatus: VirtualCameraOutput.Status = .notFound
     var showLandmarks = false
 
     @ObservationIgnored weak var sink: PreviewSink?
     @ObservationIgnored private var camera: CameraSource?
     @ObservationIgnored private var pipeline: FacePipeline?
     @ObservationIgnored private let presetStore = PresetStore()
+    /// 보정 결과를 NoMakeUp Camera 로 보낸다. send 는 캡처 큐에서만 부른다.
+    @ObservationIgnored let virtualCamera = VirtualCameraOutput()
 
     init() {
         // init 안의 대입은 didSet 을 부르지 않는다 (파이프라인은 start 에서 settings 를 받는다)
@@ -88,7 +94,7 @@ final class PreviewController {
             return
         }
 
-        devices = CameraSource.availableDevices()
+        devices = Self.inputDevices()
         guard !devices.isEmpty else {
             status = .noCamera
             return
@@ -107,6 +113,7 @@ final class PreviewController {
             self.camera = camera
 
             let forwarder = FrameForwarder(controller: self)
+            let virtualCamera = self.virtualCamera
             camera.onDrop = { pipeline.metrics.recordDrop() } // 캡처 큐에서 불린다
             camera.onFrame = { sampleBuffer in
                 // 캡처 큐 (직렬)
@@ -114,6 +121,8 @@ final class PreviewController {
                 let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
                 do {
                     let result = try pipeline.process(pixelBuffer, time: pts)
+                    // 통화 앱으로 가는 영상은 반전하지 않는다 (통화 앱이 자기 화면만 반전한다)
+                    virtualCamera.send(result.output)
                     let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
                     pipeline.metrics.recordLatency(ms: (now - pts) * 1000)
                     forwarder.deliver(result, snapshot: pipeline.metrics.snapshotIfDue(now: pts))
@@ -126,6 +135,12 @@ final class PreviewController {
         } catch {
             status = .failed(String(describing: error))
         }
+    }
+
+    /// 입력 카메라 목록. 우리 가상 카메라는 뺀다 (고르면 자기 출력을 다시 입력받는 고리가 된다).
+    private static func inputDevices() -> [CameraDeviceInfo] {
+        CameraSource.availableDevices().filter { $0.id != VirtualCameraIDs.deviceUUID.uuidString
+            && $0.name != VirtualCameraIDs.deviceName }
     }
 
     private var isFailed: Bool {
@@ -192,6 +207,8 @@ final class PreviewController {
 
     fileprivate func didProduce(_ result: FrameResult, snapshot: MetricsSnapshot?) {
         sink?.display(result.output, landmarks: showLandmarks ? result.landmarks : [])
+        let cameraStatus = virtualCamera.status
+        if cameraStatus != virtualCameraStatus { virtualCameraStatus = cameraStatus }
         if let snapshot { metrics = snapshot }
     }
 

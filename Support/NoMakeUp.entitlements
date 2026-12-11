@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ad-hoc 서명용 (팀 없이 누구나 빌드). 가상 카메라 설치 권한은 없다 → NoMakeUp-Team.entitlements -->
 <plist version="1.0">
 <dict>
 	<key>com.apple.security.app-sandbox</key>

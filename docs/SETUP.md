@@ -5,7 +5,8 @@
 - Apple Silicon Mac, macOS 15 이상 (개발 기기: M1 Pro, macOS 27.2.1)
 - Xcode 27 이상, XcodeGen (`brew install xcodegen`)
 - (선택) 개발 팀 서명: `Support/Signing.local.xcconfig.example` 을 `Support/Signing.local.xcconfig` 로 복사하고 팀 ID 를 넣는다.
-  ad-hoc 서명이면 빌드할 때마다 카메라 권한을 다시 묻는다.
+  ad-hoc 서명이면 빌드할 때마다 카메라 권한을 다시 묻고, **가상 카메라는 설치되지 않는다**.
+- 가상 카메라까지 쓰려면: **유료 Apple Developer 팀** + Xcode 에 그 계정 로그인. 팀 서명은 자동 서명이라 `xcodebuild` 에 `-allowProvisioningUpdates` 를 붙인다 (시스템 확장 설치 권한은 프로비저닝 프로파일이 있어야 서명된다).
 
 ## 빌드와 실행
 
@@ -29,6 +30,29 @@ touch build/DerivedData/Build/Products/Release/NoMakeUp.app && /System/Library/F
 ```
 
 - `PATH` 를 앞에 두는 이유: MacPorts/Homebrew 의 rsync 가 PATH 앞에 있으면 Xcode 의 일부 단계가 실패한다 (현재 빌드에는 영향 없음, 아카이브 시 필요).
+
+## 가상 카메라 개발 루프
+
+확장은 앱이 `/Applications` 에 있어야 활성화되고, Xcode 의 Run 으로는 갱신되지 않는다.
+
+```bash
+scripts/install.sh
+```
+
+- 빌드(팀 서명이면 프로파일 자동 갱신) → `/Applications/NoMakeUp.app` 교체 → 실행.
+- **확장 코드를 고쳤으면** 앱의 **다시 설치**를 눌러 새 확장으로 교체한다 (같은 버전이어도 교체하도록 해 두었다). 앱 코드만 고쳤으면 필요 없다.
+- 상태 확인과 로그 (`log` 는 zsh 내장 명령과 겹치므로 전체 경로로):
+
+```bash
+systemextensionsctl list
+```
+
+```bash
+/usr/bin/log show --last 5m --info --predicate 'process == "space.knowai.nomakeup.camera"'
+```
+
+- 확장이 보내는 주요 로그: `소스 스트림 시작`(통화 앱이 카메라를 켬), `싱크 스트림 시작`(앱이 연결됨).
+- 앱 쪽 확인: 패널의 가상 카메라 상태가 "선택해 주십시오"(초록)면 싱크 스트림에 프레임을 넣고 있다.
 
 ## 테스트
 
