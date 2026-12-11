@@ -127,7 +127,8 @@ public final class VisionLandmarkProvider: LandmarkProvider, @unchecked Sendable
         regions[.innerLips] = convert(landmarks.innerLips)
         regions[.leftPupil] = convert(landmarks.leftPupil)
         regions[.rightPupil] = convert(landmarks.rightPupil)
-        return RawLandmarks(regions: regions, confidence: landmarks.confidence)
+        return RawLandmarks(regions: regions, confidence: landmarks.confidence,
+                            engineYaw: (face.yaw ?? trackedAngles.yaw)?.floatValue)
     }
 
     private func area(_ r: CGRect) -> CGFloat { r.width * r.height }

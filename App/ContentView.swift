@@ -505,6 +505,14 @@ private struct MetricsPanel: View {
                 valueRow("얼굴 검출률", m.faceRate.map { String(format: "%.0f%%", $0 * 100) }, color: nil)
                 valueRow("fps · 폐기", "\(m.fps.map { String(format: "%.1f", $0) } ?? "-") · \(m.droppedFrames)",
                          color: m.droppedFrames > 0 ? .orange : nil)
+                Divider()
+                // 옆얼굴 보정 기준을 정하기 위한 순간 값 (0.5초마다 갱신)
+                valueRow("고개 돌림 (폭 비)", m.pose.map { String(format: "%+.2f · %.1f배", $0.rigYaw, $0.widthRatio) },
+                         color: nil)
+                valueRow("Vision 각도", m.pose.flatMap { $0.engineYawDegrees }.map { String(format: "%+.0f°", $0) },
+                         color: nil)
+                valueRow("형태 보정 세기", m.pose.map { String(format: "%.0f%%", $0.shapeGain * 100) },
+                         color: m.pose.map { $0.shapeGain > 0.99 ? .green : ($0.shapeGain > 0.01 ? .orange : .red) })
                 Text("떨림 수치는 얼굴을 움직이지 않은 상태에서 확인해 주십시오 (눈 사이 거리 대비 %).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {

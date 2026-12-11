@@ -69,6 +69,7 @@ public final class FacePipeline: @unchecked Sendable {
     private var frameIndex = 0
     private var lastRig: FaceRig?
     private var lastLandmarks: [Vec2] = []
+    private var lastEngineYaw: Float?
     private var presence: Float = 0
     /// 볼에서 잰 피부 기준색 (프레임 사이 평활). 얼굴을 놓치면 비운다.
     private var skinReference: SkinReference?
@@ -148,6 +149,7 @@ public final class FacePipeline: @unchecked Sendable {
                 metrics.jitterSmoothed.add(rig.keyPoints, iod: rig.iod, time: landmarkTime)
                 lastRig = rig
                 lastLandmarks = smoothed.allPoints
+                lastEngineYaw = raw.engineYaw
                 faceVisible = true
                 timings.faceFound = true
             } else {
@@ -193,6 +195,10 @@ public final class FacePipeline: @unchecked Sendable {
         timings.totalMs = (clock.now - frameStart).milliseconds
 
         metrics.record(timings, frameTime: time)
+        metrics.recordPose(lastRig.map { rig in
+            PoseReading(rigYaw: rig.yaw, engineYawDegrees: lastEngineYaw.map { $0 * 180 / .pi },
+                        shapeGain: WarpPlanner.yawGain(rig.yaw, tuning: s.tuning) * presence)
+        })
         return FrameResult(output: output, rig: lastRig, landmarks: lastLandmarks,
                            timings: timings, presence: presence)
     }

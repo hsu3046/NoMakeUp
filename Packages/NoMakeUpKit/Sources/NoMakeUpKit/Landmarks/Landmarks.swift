@@ -16,10 +16,14 @@ public struct RawLandmarks: Sendable {
     public var regions: [LandmarkRegion: [Vec2]]
     /// 0~1. 엔진이 주는 신뢰도.
     public var confidence: Float
+    /// 엔진이 따로 추정한 고개 좌우 각도 (라디안). 측정 표시용 — 보정은 리그의 yaw 를 쓴다.
+    /// Vision 은 얼굴 찾기 프레임에서만 새로 낸다 (추적 프레임은 직전 값).
+    public var engineYaw: Float?
 
-    public init(regions: [LandmarkRegion: [Vec2]], confidence: Float) {
+    public init(regions: [LandmarkRegion: [Vec2]], confidence: Float, engineYaw: Float? = nil) {
         self.regions = regions
         self.confidence = confidence
+        self.engineYaw = engineYaw
     }
 
     /// 표시용: 모든 부위의 점을 고정 순서로 이어 붙인다.

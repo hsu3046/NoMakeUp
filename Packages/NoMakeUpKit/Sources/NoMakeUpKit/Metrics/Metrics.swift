@@ -122,6 +122,24 @@ public struct MetricsSnapshot: Sendable {
     public var jitterRawPercent: Double?
     public var jitterSmoothedPercent: Double?
     public var droppedFrames: Int
+    /// 지금 자세 (스냅숏 순간 값, 얼굴이 없으면 nil)
+    public var pose: PoseReading?
+}
+
+/// 고개 돌림 측정값. 옆얼굴 보정 기준을 정하려고 HUD 에 띄운다.
+public struct PoseReading: Sendable {
+    /// 리그 추정: (오른쪽 폭 − 왼쪽 폭) / 합. 코끝 ↔ 양쪽 윤곽 끝. 보정 감쇠가 이 값을 본다.
+    public var rigYaw: Float
+    /// 엔진(Vision) 추정 각도, 도. 없을 수 있다.
+    public var engineYawDegrees: Float?
+    /// 형태 보정 세기 0~1 (고개 돌림 감쇠 × 얼굴 등장 페이드)
+    public var shapeGain: Float
+
+    /// 넓은 쪽 폭 ÷ 좁은 쪽 폭
+    public var widthRatio: Float {
+        let a = min(abs(rigYaw), 0.999)
+        return (1 + a) / (1 - a)
+    }
 }
 
 public final class MetricsCollector {
@@ -138,6 +156,7 @@ public final class MetricsCollector {
     private var faceHits = 0
     private var frames = 0
     private var dropped = 0
+    private var pose: PoseReading?
     private var lastFrameTime: Double?
     private var lastSnapshotTime: Double = 0
 
@@ -167,12 +186,13 @@ public final class MetricsCollector {
     public func recordArrival(ms: Double) { arrival.add(ms) }
     public func recordSend(ms: Double) { send.add(ms) }
     public func recordDrop() { dropped += 1 }
+    public func recordPose(_ pose: PoseReading?) { self.pose = pose }
 
     public func reset() {
         self.landmark.reset(); rig.reset(); gpu.reset(); warpWall.reset(); total.reset(); latency.reset()
         arrival.reset(); send.reset()
         frameTimes.reset()
-        landmarkRuns = 0; faceHits = 0; frames = 0; dropped = 0; lastFrameTime = nil
+        landmarkRuns = 0; faceHits = 0; frames = 0; dropped = 0; lastFrameTime = nil; pose = nil
         jitterRaw = JitterMeter(); jitterSmoothed = JitterMeter()
     }
 
@@ -196,7 +216,8 @@ public final class MetricsCollector {
             faceRate: landmarkRuns > 0 ? Double(faceHits) / Double(landmarkRuns) : nil,
             jitterRawPercent: jitterRaw.percentOfIOD,
             jitterSmoothedPercent: jitterSmoothed.percentOfIOD,
-            droppedFrames: dropped)
+            droppedFrames: dropped,
+            pose: pose)
     }
 }
 
