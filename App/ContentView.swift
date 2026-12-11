@@ -316,6 +316,7 @@ struct ContentView: View {
     private var measurementOptionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("측정 옵션").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Toggle("랜드마크 비동기 (프레임이 Vision 을 기다리지 않음)", isOn: $controller.settings.asyncLandmarks)
             Picker("얼굴 찾기", selection: $controller.settings.redetectInterval) {
                 Text("매 프레임").tag(1)
                 Text("5프레임마다").tag(5)

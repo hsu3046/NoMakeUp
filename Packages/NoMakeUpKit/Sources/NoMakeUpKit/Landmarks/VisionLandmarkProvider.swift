@@ -13,7 +13,8 @@ import CoreVideo
 import VideoToolbox
 import Vision
 
-public final class VisionLandmarkProvider: LandmarkProvider {
+/// 상태(추적 상자 등)가 있어 한 번에 한 스레드에서만 써야 한다. FacePipeline 은 landmarkQueue 하나에 가둔다.
+public final class VisionLandmarkProvider: LandmarkProvider, @unchecked Sendable {
     /// 1 이면 매 프레임 얼굴 찾기. N 이면 N 프레임에 한 번 찾고 사이는 추적.
     public var redetectInterval: Int
     /// 추적 프레임에서 이 신뢰도 미만이면 놓친 것으로 보고 다음 프레임에 다시 찾는다.

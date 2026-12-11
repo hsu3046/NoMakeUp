@@ -43,27 +43,39 @@ public struct RollingStat: Sendable {
 /// 떨림: 2차 차분 p[t] − 2p[t−1] + p[t−2] 로 고주파 성분만 본다.
 /// 등속 움직임은 0 이 되므로 천천히 움직여도 측정이 크게 흔들리지 않는다.
 /// 백색 잡음 σ(축당)이면 E|Δ²p|² = 12σ² 이므로 σ = sqrt(평균 / 12). 눈 사이 거리 대비 % 로 낸다.
+///
+/// 표본 간격이 고르지 않을 때(랜드마크 비동기에서 결과가 2프레임 만에 오는 경우)는 시각을 넘긴다:
+/// 나눗셈 차분 h·[(p2−p1)/h2 − (p1−p0)/h1] (h = 두 간격 평균) 으로 바꿔 등속 움직임이 계속 0 이 되게 한다.
+/// 간격이 같으면 p2 − 2p1 + p0 과 똑같다.
 public struct JitterMeter: Sendable {
     private var history: [[Vec2]] = []
+    private var times: [Double?] = []
     private var stat = RollingStat(capacity: 90)
 
     public init() {}
 
-    public mutating func add(_ points: [Vec2], iod: Float) {
+    public mutating func add(_ points: [Vec2], iod: Float, time: Double? = nil) {
         guard iod > 1 else { return }
         let normalized = points.map { $0 / iod }
-        if let last = history.last, last.count != normalized.count { history.removeAll() }
+        if let last = history.last, last.count != normalized.count { reset() }
         history.append(normalized)
-        if history.count > 3 { history.removeFirst() }
+        times.append(time)
+        if history.count > 3 { history.removeFirst(); times.removeFirst() }
         guard history.count == 3 else { return }
+        // 간격 가중치 (w0, w1, w2): 고르면 (1, −2, 1)
+        var w = SIMD3<Float>(1, -2, 1)
+        if let t0 = times[0], let t1 = times[1], let t2 = times[2], t1 > t0, t2 > t1 {
+            let h1 = Float(t1 - t0), h2 = Float(t2 - t1), h = (h1 + h2) / 2
+            w = SIMD3(h / h1, -h / h1 - h / h2, h / h2)
+        }
         var sum: Float = 0
         for i in normalized.indices {
-            sum += simd_length_squared(history[2][i] - 2 * history[1][i] + history[0][i])
+            sum += simd_length_squared(w.z * history[2][i] + w.y * history[1][i] + w.x * history[0][i])
         }
         stat.add(Double(sum / Float(normalized.count)))
     }
 
-    public mutating func reset() { history.removeAll() }
+    public mutating func reset() { history.removeAll(); times.removeAll() }
 
     /// 눈 사이 거리 대비 % (축당 표준편차 추정).
     public var percentOfIOD: Double? {

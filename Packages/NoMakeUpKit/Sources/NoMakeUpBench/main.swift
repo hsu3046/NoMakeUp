@@ -179,6 +179,8 @@ do {
             skinSmooth: percent("--skin"), skinBrightness: percent("--brightness"),
             skinTone: percent("--tone"), skinRedness: percent("--redness"),
             lipColor: percent("--lip"), eyeBrightness: percent("--eye-bright"))
+        // 파일은 실시간보다 빨리 읽으므로 동기식으로 단계별 비용을 잰다 (비동기 효과는 앱 HUD 에서)
+        base.asyncLandmarks = false
         base.redetectInterval = takeValue("--redetect").flatMap(Int.init) ?? 1
         base.landmarkEveryNFrames = takeValue("--every").flatMap(Int.init) ?? 1
         base.smoothingEnabled = !takeFlag("--no-smooth")
