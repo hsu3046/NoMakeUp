@@ -282,6 +282,9 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("표시").font(.headline)
             Toggle("좌우 반전 (미리보기에만 적용)", isOn: $controller.mirrorPreview)
+            Toggle("카메라 30fps 고정", isOn: $controller.lockFrameRate)
+            Text("끄면 어두운 곳에서 카메라가 15fps 로 내려가 통화 화면이 끊겨 보일 수 있습니다. 켜면 매끄럽지만 어두운 곳에서는 화면이 어두워질 수 있습니다 (밝기 슬라이더로 보완).")
+                .font(.caption).foregroundStyle(.secondary)
             if controller.devices.count > 1 {
                 Picker("카메라", selection: Binding(
                     get: { controller.selectedDeviceID ?? "" },
@@ -317,6 +320,10 @@ struct ContentView: View {
                 Text("매 프레임").tag(1)
                 Text("5프레임마다").tag(5)
                 Text("15프레임마다").tag(15)
+            }
+            Picker("Vision 입력", selection: $controller.settings.visionScale) {
+                Text("원본").tag(Float(1))
+                Text("절반 크기").tag(Float(0.5))
             }
             Picker("랜드마크", selection: $controller.settings.landmarkEveryNFrames) {
                 Text("매 프레임").tag(1)
@@ -483,6 +490,8 @@ private struct MetricsPanel: View {
                     timingRow("평활·리그", m.rig, target: nil, limit: nil)
                     timingRow("GPU (변형·색)", m.gpu, target: 2, limit: 5)
                     timingRow("프레임 전체", m.total, target: 16, limit: 33)
+                    timingRow("캡처→도착 (카메라)", m.arrival, target: nil, limit: nil)
+                    timingRow("가상 카메라 전달", m.send, target: nil, limit: nil)
                     timingRow("캡처→출력", m.latency, target: nil, limit: nil)
                 }
                 .font(.callout.monospacedDigit())

@@ -99,6 +99,10 @@ public struct MetricsSnapshot: Sendable {
     public var warpWall: Percentiles?
     public var total: Percentiles?
     public var latency: Percentiles?
+    /// 캡처 타임스탬프 → 앱 콜백 도착 (카메라·OS 쪽 지연)
+    public var arrival: Percentiles?
+    /// 가상 카메라로 넘기는 데 든 시간
+    public var send: Percentiles?
     /// 랜드마크를 실제로 돌린 프레임 중 얼굴을 찾은 비율
     public var faceRate: Double?
     public var jitterRawPercent: Double?
@@ -113,6 +117,8 @@ public final class MetricsCollector {
     private var warpWall = RollingStat()
     private var total = RollingStat()
     private var latency = RollingStat()
+    private var arrival = RollingStat()
+    private var send = RollingStat()
     private var frameTimes = RollingStat(capacity: 60)
     private var landmarkRuns = 0
     private var faceHits = 0
@@ -144,10 +150,13 @@ public final class MetricsCollector {
     }
 
     public func recordLatency(ms: Double) { latency.add(ms) }
+    public func recordArrival(ms: Double) { arrival.add(ms) }
+    public func recordSend(ms: Double) { send.add(ms) }
     public func recordDrop() { dropped += 1 }
 
     public func reset() {
         self.landmark.reset(); rig.reset(); gpu.reset(); warpWall.reset(); total.reset(); latency.reset()
+        arrival.reset(); send.reset()
         frameTimes.reset()
         landmarkRuns = 0; faceHits = 0; frames = 0; dropped = 0; lastFrameTime = nil
         jitterRaw = JitterMeter(); jitterSmoothed = JitterMeter()
@@ -169,7 +178,7 @@ public final class MetricsCollector {
             frames: frames,
             fps: frameTimes.mean.map { 1 / $0 },
             landmark: pct(landmark), rig: pct(rig), gpu: pct(gpu), warpWall: pct(warpWall),
-            total: pct(total), latency: pct(latency),
+            total: pct(total), latency: pct(latency), arrival: pct(arrival), send: pct(send),
             faceRate: landmarkRuns > 0 ? Double(faceHits) / Double(landmarkRuns) : nil,
             jitterRawPercent: jitterRaw.percentOfIOD,
             jitterSmoothedPercent: jitterSmoothed.percentOfIOD,
@@ -191,6 +200,8 @@ extension MetricsSnapshot {
         lines.append(row("GPU (변형·색)", gpu, target: "≤ 2, 한계 5"))
         lines.append(row("변형 (대기 포함)", warpWall, target: "-"))
         lines.append(row("프레임 전체", total, target: "p95 ≤ 16, 한계 33"))
+        if arrival != nil { lines.append(row("캡처→도착 (카메라)", arrival, target: "참고")) }
+        if send != nil { lines.append(row("가상 카메라 전달", send, target: "참고")) }
         if latency != nil { lines.append(row("캡처→출력", latency, target: "참고")) }
         lines.append(String(format: "프레임 %d  ·  fps %@  ·  폐기 %d  ·  얼굴 검출률 %@",
                             frames, fps.map { String(format: "%.1f", $0) } ?? "-", droppedFrames,

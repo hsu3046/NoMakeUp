@@ -34,6 +34,14 @@ public final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferD
     public var onFrame: (@Sendable (CMSampleBuffer) -> Void)?
     public var onDrop: (@Sendable () -> Void)?
 
+    /// true 면 30fps 로 고정한다. 내장 카메라는 어두우면 노출을 늘리려고 15fps 까지 내려가
+    /// 통화 앱에서 끊겨 보인다. 고정하면 매끄럽지만 어두운 곳에서는 화면이 어둡고 잡음이 는다.
+    public var lockFrameRate = true {
+        didSet { sessionQueue.async { [self] in applyFrameRate() } }
+    }
+    public static let lockedFrameRate: Int32 = 30
+    private var device: AVCaptureDevice?
+
     public override init() {
         super.init()
     }
@@ -65,6 +73,9 @@ public final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferD
         session.inputs.forEach { session.removeInput($0) }
 
         let input: AVCaptureDeviceInput
+        // 프리셋을 바꾸면 프레임 길이 설정이 풀리므로 구성(commit)이 끝난 뒤 세션 큐에서 다시 건다.
+        // 장치 설정은 전부 세션 큐에서만 바꾼다.
+        defer { sessionQueue.async { [self] in applyFrameRate() } }
         do {
             input = try AVCaptureDeviceInput(device: device)
         } catch {
@@ -83,19 +94,43 @@ public final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferD
             session.addOutput(output)
         }
 
+        self.device = device
         let dimensions = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
         return (Int(dimensions.width), Int(dimensions.height))
     }
 
     public func start() {
-        sessionQueue.async { [session] in
+        sessionQueue.async { [self] in
             if !session.isRunning { session.startRunning() }
+            applyFrameRate()
         }
     }
 
     public func stop() {
         sessionQueue.async { [session] in
             if session.isRunning { session.stopRunning() }
+        }
+    }
+
+    /// 지금 장치에 프레임 길이를 건다. 고정이면 지원 범위 안에서 1/30 초, 아니면 장치 기본(자동).
+    private func applyFrameRate() {
+        guard let device else { return }
+        let duration = CMTime(value: 1, timescale: Self.lockedFrameRate)
+        let supported = device.activeFormat.videoSupportedFrameRateRanges.contains {
+            $0.minFrameRate <= Double(Self.lockedFrameRate) && Double(Self.lockedFrameRate) <= $0.maxFrameRate
+        }
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if lockFrameRate && supported {
+                device.activeVideoMinFrameDuration = duration
+                device.activeVideoMaxFrameDuration = duration
+            } else {
+                device.activeVideoMinFrameDuration = .invalid // 장치 기본으로
+                device.activeVideoMaxFrameDuration = .invalid
+            }
+        } catch {
+            // 다른 앱이 장치 설정을 잡고 있으면 기본 설정 그대로 둔다
         }
     }
 

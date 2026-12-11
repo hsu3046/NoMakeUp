@@ -110,18 +110,22 @@ func runSynthetic() throws {
     }
     print(String(format: "\n피부 기준색 측정 (CPU) p50 %.3f p95 %.3f ms", sampling.percentile(0.5)!, sampling.percentile(0.95)!))
 
-    // Vision 호출 자체의 바닥 비용 (얼굴 없음 → 얼굴 찾기만 하고 끝난다)
-    let provider = VisionLandmarkProvider()
-    var vision = RollingStat()
-    let clock = ContinuousClock()
-    for i in 0..<130 {
-        let start = clock.now
-        _ = try provider.detect(in: frame)
-        let elapsed = clock.now - start
-        if i >= 30 { vision.add(Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000) }
+    // Vision 호출 자체의 바닥 비용 (얼굴 없음 → 얼굴 찾기만 하고 끝난다). 입력 배율별
+    print("")
+    for scale: Float in [1, 0.5] {
+        let provider = VisionLandmarkProvider()
+        provider.inputScale = scale
+        var vision = RollingStat()
+        let clock = ContinuousClock()
+        for i in 0..<130 {
+            let start = clock.now
+            _ = try provider.detect(in: frame)
+            let elapsed = clock.now - start
+            if i >= 30 { vision.add(Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000) }
+        }
+        print(String(format: "Vision 얼굴 찾기 (얼굴 없는 영상, 입력 ×%.1f) p50 %.2f p95 %.2f ms — 얼굴이 있으면 랜드마크 비용이 더해진다",
+                     scale, vision.percentile(0.5)!, vision.percentile(0.95)!))
     }
-    print(String(format: "\nVision 얼굴 찾기 (얼굴 없는 영상) p50 %.2f p95 %.2f ms — 얼굴이 있으면 랜드마크 비용이 더해진다",
-                 vision.percentile(0.5)!, vision.percentile(0.95)!))
 }
 
 // MARK: - 영상 측정

@@ -14,8 +14,12 @@ public struct PipelineSettings: Sendable, Equatable {
     public var correctionEnabled = true
     public var smoothingEnabled = true
     public var smoothing = OneEuroParams()
-    /// 1 = 매 프레임 얼굴 찾기, N = N 프레임에 한 번 찾고 사이는 추적
-    public var redetectInterval = 1
+    /// 1 = 매 프레임 얼굴 찾기, N = N 프레임에 한 번 찾고 사이는 추적.
+    /// 기본 5: 얼굴 찾기를 건너뛰면 랜드마크 비용이 줄고, 놓치면 다음 프레임에 바로 다시 찾는다.
+    public var redetectInterval = 5
+    /// Vision 입력 배율 (1 = 원본, 0.5 = 1080p → 540p). 측정: 얼굴 찾기는 배율과 무관 (9.4ms 동일,
+    /// Vision 이 안에서 줄인다) → 기본은 원본. 랜드마크 단계 비교용으로 개발자 기능에 남긴다.
+    public var visionScale: Float = 1
     /// 1 = 매 프레임 랜드마크, 2 = 2 프레임에 한 번 (사이 프레임은 직전 리그)
     public var landmarkEveryNFrames = 1
     public var tuning = WarpTuning()
@@ -93,6 +97,7 @@ public final class FacePipeline: @unchecked Sendable {
         var raw: RawLandmarks?
         if !skip {
             provider.redetectInterval = s.redetectInterval
+            provider.inputScale = s.visionScale
             let start = clock.now
             raw = try provider.detect(in: pixelBuffer)
             timings.landmarkMs = (clock.now - start).milliseconds

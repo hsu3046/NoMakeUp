@@ -10,6 +10,7 @@
 
 import CoreGraphics
 import CoreVideo
+import VideoToolbox
 import Vision
 
 public final class VisionLandmarkProvider: LandmarkProvider {
@@ -19,6 +20,13 @@ public final class VisionLandmarkProvider: LandmarkProvider {
     public var trackingMinConfidence: Float = 0.5
 
     public private(set) var lastRunUsedDetection = true
+    /// Vision 에 넘기는 영상 배율 (1 = 원본). 결과는 정규화 좌표라 원본 픽셀로 그대로 바꾼다.
+    /// 0.5 면 1080p → 540p 로 줄여 넘긴다 (VTPixelTransferSession, 프레임당 버퍼 하나 재사용).
+    public var inputScale: Float = 1
+
+    private var transferSession: VTPixelTransferSession?
+    private var scaledPool: CVPixelBufferPool?
+    private var scaledSize: (width: Int, height: Int) = (0, 0)
 
     private let sequenceHandler = VNSequenceRequestHandler()
     /// 추적 중인 얼굴 상자 (Vision 정규화 좌표, 원점 왼쪽 아래).
@@ -59,7 +67,7 @@ public final class VisionLandmarkProvider: LandmarkProvider {
         }
         lastRunUsedDetection = !tracking
 
-        try sequenceHandler.perform([request], on: pixelBuffer, orientation: .up)
+        try sequenceHandler.perform([request], on: visionInput(pixelBuffer), orientation: .up)
 
         guard
             let face = request.results?.max(by: { area($0.boundingBox) < area($1.boundingBox) }),
@@ -122,6 +130,37 @@ public final class VisionLandmarkProvider: LandmarkProvider {
     }
 
     private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
+
+    /// inputScale < 1 이면 줄인 사본, 아니면 원본. 줄이기에 실패하면 원본을 쓴다.
+    private func visionInput(_ pixelBuffer: CVPixelBuffer) -> CVPixelBuffer {
+        let scale = min(1, max(0.25, inputScale))
+        guard scale < 1 else { return pixelBuffer }
+        let width = max(2, Int((Float(CVPixelBufferGetWidth(pixelBuffer)) * scale).rounded()) & ~1)
+        let height = max(2, Int((Float(CVPixelBufferGetHeight(pixelBuffer)) * scale).rounded()) & ~1)
+        if scaledPool == nil || scaledSize != (width, height) {
+            let attributes: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: CVPixelBufferGetPixelFormatType(pixelBuffer),
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+            ]
+            var pool: CVPixelBufferPool?
+            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
+            scaledPool = pool
+            scaledSize = (width, height)
+        }
+        if transferSession == nil {
+            var session: VTPixelTransferSession?
+            VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &session)
+            transferSession = session
+        }
+        guard let pool = scaledPool, let session = transferSession else { return pixelBuffer }
+        var scaled: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &scaled) == kCVReturnSuccess, let scaled,
+              VTPixelTransferSessionTransferImage(session, from: pixelBuffer, to: scaled) == noErr
+        else { return pixelBuffer }
+        return scaled
+    }
 
     /// 이미지 좌표(원점 왼쪽 아래) 점들의 외곽 사각형을 정규화해서 돌려준다.
     private func boundingRect(_ points: [CGPoint], imageSize: CGSize) -> CGRect {

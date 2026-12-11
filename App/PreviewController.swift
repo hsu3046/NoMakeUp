@@ -50,6 +50,14 @@ final class PreviewController {
     /// 프리셋 읽기 실패 안내 (원본은 백업 키에 보관됨).
     private(set) var presetMessage: String?
     var mirrorPreview = true
+    /// 카메라를 30fps 로 고정 (어두우면 15fps 로 떨어지는 것을 막는다). 다음 실행에도 유지.
+    var lockFrameRate = UserDefaults.standard.object(forKey: PreviewController.lockFrameRateKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(lockFrameRate, forKey: Self.lockFrameRateKey)
+            camera?.lockFrameRate = lockFrameRate
+        }
+    }
+    private static let lockFrameRateKey = "lockFrameRate"
     /// 가상 카메라 설치 상태 (시스템 확장)
     let installer = VirtualCameraInstaller()
     /// 확장의 싱크 스트림에 연결되어 프레임을 보내는 중인지. 바뀔 때만 대입한다.
@@ -109,6 +117,7 @@ final class PreviewController {
             self.pipeline = pipeline
 
             let camera = self.camera ?? CameraSource()
+            camera.lockFrameRate = lockFrameRate
             try camera.configure(deviceID: selectedDeviceID)
             self.camera = camera
 
@@ -119,11 +128,16 @@ final class PreviewController {
                 // 캡처 큐 (직렬)
                 guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
                 let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+                let hostClock = CMClockGetHostTimeClock()
+                // 지연 내역: 캡처 → 도착 (카메라·OS) / 처리 (파이프라인) / 전달 (가상 카메라)
+                pipeline.metrics.recordArrival(ms: (CMClockGetTime(hostClock).seconds - pts) * 1000)
                 do {
                     let result = try pipeline.process(pixelBuffer, time: pts)
                     // 통화 앱으로 가는 영상은 반전하지 않는다 (통화 앱이 자기 화면만 반전한다)
+                    let sendStart = CMClockGetTime(hostClock).seconds
                     virtualCamera.send(result.output)
-                    let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+                    let now = CMClockGetTime(hostClock).seconds
+                    pipeline.metrics.recordSend(ms: (now - sendStart) * 1000)
                     pipeline.metrics.recordLatency(ms: (now - pts) * 1000)
                     forwarder.deliver(result, snapshot: pipeline.metrics.snapshotIfDue(now: pts))
                 } catch {
