@@ -339,6 +339,58 @@ struct ContentView: View {
             }
             Text("옵션을 변경한 후에는 아래의 '측정 초기화'로 이전 수치를 지워 주십시오.")
                 .font(.caption).foregroundStyle(.secondary)
+
+            YawFadeControls(tuning: $controller.settings.tuning)
+        }
+    }
+}
+
+/// 옆얼굴 형태 보정 감쇠 기준 (D-018 조정용). 값은 리그 yaw — 폭 비(넓은 쪽 ÷ 좁은 쪽)를 같이 보여 준다.
+/// 시작을 끝 위로 올리면 끝을 같이 밀어 올린다.
+private struct YawFadeControls: View {
+    @Binding var tuning: WarpTuning
+    private let defaults = WarpTuning()
+
+    private func ratio(_ yaw: Float) -> String {
+        let a = min(abs(yaw), 0.999)
+        return String(format: "%.2f · 폭 비 %.1f배", yaw, (1 + a) / (1 - a))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("옆얼굴 보정 (형태)").font(.callout.weight(.semibold)).padding(.top, 6)
+            row("줄기 시작", value: Binding(
+                get: { tuning.yawFadeStart },
+                set: { v in
+                    tuning.yawFadeStart = v
+                    if tuning.yawFadeEnd < v + 0.05 { tuning.yawFadeEnd = min(1, v + 0.05) }
+                }), range: 0.2...0.95)
+            row("0 이 되는 곳", value: Binding(
+                get: { tuning.yawFadeEnd },
+                set: { v in tuning.yawFadeEnd = max(v, min(1, tuning.yawFadeStart + 0.05)) }),
+                range: 0.25...1)
+            HStack {
+                Text("아래 HUD 의 '고개 돌림'·'형태 보정 세기'를 보며 고개를 돌려 맞춥니다. 1.00 = 완전 옆얼굴.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("기본값") {
+                    tuning.yawFadeStart = defaults.yawFadeStart
+                    tuning.yawFadeEnd = defaults.yawFadeEnd
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func row(_ title: String, value: Binding<Float>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).font(.callout)
+                Spacer()
+                Text(ratio(value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Float($0) }),
+                   in: range)
         }
     }
 }

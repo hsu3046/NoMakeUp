@@ -136,3 +136,25 @@ private struct SplitMix {
     mutating func uniform() -> Float { Float(next() >> 40) / Float(1 << 24) + 1e-7 }
     mutating func gaussian() -> Float { sqrt(-2 * log(uniform())) * cos(2 * .pi * uniform()) }
 }
+
+@Suite("옆얼굴 감쇠 배율")
+struct YawGainTests {
+    @Test("시작 전 1, 끝 뒤 0, 가운데는 사이 값")
+    func ramp() {
+        var t = WarpTuning()
+        t.yawFadeStart = 0.6; t.yawFadeEnd = 0.9
+        #expect(WarpPlanner.yawGain(0.5, tuning: t) == 1)
+        #expect(WarpPlanner.yawGain(-0.95, tuning: t) == 0)
+        let mid = WarpPlanner.yawGain(0.75, tuning: t)
+        #expect(mid > 0.4 && mid < 0.6)
+    }
+
+    @Test("시작 = 끝 이면 계단 (0 으로 나누지 않는다)")
+    func stepWhenEqual() {
+        var t = WarpTuning()
+        t.yawFadeStart = 0.8; t.yawFadeEnd = 0.8
+        #expect(WarpPlanner.yawGain(0.79, tuning: t) == 1)
+        #expect(WarpPlanner.yawGain(0.81, tuning: t) == 0)
+        #expect(!WarpPlanner.yawGain(0.8, tuning: t).isNaN)
+    }
+}

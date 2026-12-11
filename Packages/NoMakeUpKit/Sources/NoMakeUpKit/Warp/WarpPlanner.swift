@@ -197,7 +197,10 @@ public struct WarpOp: Sendable, Equatable {
 public enum WarpPlanner {
     /// 고개 돌림에 따른 형태 보정 배율 (1 = 그대로, 0 = 끔). HUD 표시도 이 함수를 쓴다.
     public static func yawGain(_ yaw: Float, tuning: WarpTuning = WarpTuning()) -> Float {
-        1 - smoothstep(tuning.yawFadeStart, tuning.yawFadeEnd, abs(yaw))
+        let a = abs(yaw)
+        // 시작 ≥ 끝 (슬라이더로 맞붙인 경우) 은 계단: 0 으로 나누지 않는다
+        guard tuning.yawFadeEnd > tuning.yawFadeStart + 1e-4 else { return a < tuning.yawFadeStart ? 1 : 0 }
+        return 1 - smoothstep(tuning.yawFadeStart, tuning.yawFadeEnd, a)
     }
 
     /// - Parameter strength: 0~1. 얼굴을 놓쳤다 찾을 때 서서히 넣고 빼는 데 쓴다.
