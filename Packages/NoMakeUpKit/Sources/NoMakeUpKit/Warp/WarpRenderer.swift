@@ -64,7 +64,7 @@ struct GPUFeatureUniforms {
     var eyes = SIMD4<UInt32>.zero
 }
 
-/// 셰이더의 SkinUniforms 와 같은 배치 (112바이트).
+/// 셰이더의 SkinUniforms 와 같은 배치 (176바이트).
 struct GPUSkinUniforms {
     var size: SIMD2<Float>
     var lowSize: SIMD2<Float>
@@ -79,6 +79,11 @@ struct GPUSkinUniforms {
     var regionA: SIMD4<UInt32>
     var regionB: SIMD4<UInt32>
     var regionC: SIMD4<UInt32>
+    var regionD: SIMD4<UInt32>
+    var gateA: SIMD4<Float>
+    var gateB: SIMD4<Float>
+    var refChroma: SIMD2<Float>
+    var pad3 = SIMD2<Float>.zero
 }
 
 public final class WarpRenderer {
@@ -259,6 +264,10 @@ public final class WarpRenderer {
         let face = append(skin.face)
         let holes = (0..<SkinPlan.maxHoles).map { i in i < skin.holes.count ? append(skin.holes[i]) : .zero }
         let brows = (0..<SkinPlan.maxBrows).map { i in i < skin.brows.count ? append(skin.brows[i]) : .zero }
+        // 기준색이 없으면 확장 구역을 넘기지 않는다 (셰이더는 기준 밝기 0 으로 끈다)
+        let extended = skin.reference == nil ? SIMD2<UInt32>.zero : append(skin.extendedFace)
+        let neck = skin.reference == nil ? SIMD2<UInt32>.zero : append(skin.neck)
+        let gate = skin.gate
         var uniforms = GPUSkinUniforms(
             size: SIMD2(Float(width), Float(height)),
             lowSize: SIMD2(Float(lowWidth), Float(lowHeight)),
@@ -267,7 +276,11 @@ public final class WarpRenderer {
             epsilon: skin.epsilon, radius: Int32(skin.lowResRadius),
             regionA: SIMD4(face.x, face.y, holes[0].x, holes[0].y),
             regionB: SIMD4(holes[1].x, holes[1].y, holes[2].x, holes[2].y),
-            regionC: SIMD4(brows[0].x, brows[0].y, brows[1].x, brows[1].y))
+            regionC: SIMD4(brows[0].x, brows[0].y, brows[1].x, brows[1].y),
+            regionD: SIMD4(extended.x, extended.y, neck.x, neck.y),
+            gateA: SIMD4(gate.chromaLow, gate.chromaHigh, gate.darkLow, gate.darkHigh),
+            gateB: SIMD4(gate.brightLow, gate.brightHigh, skin.extendedFeather, skin.reference?.luma ?? 0),
+            refChroma: skin.reference?.chroma ?? .zero)
 
         let grid = MTLSize(width: lowWidth, height: lowHeight, depth: 1)
         let group = MTLSize(width: 16, height: 16, depth: 1)

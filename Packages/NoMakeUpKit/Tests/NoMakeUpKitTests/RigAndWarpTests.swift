@@ -216,12 +216,21 @@ struct PlannerTests {
         #expect(simd_distance(enlarge.sourcePoint(for: probe), mouth.center) < 20 / 1.08)
     }
 
-    @Test("고개를 크게 돌리면 보정이 꺼진다")
+    @Test("완전한 옆얼굴(코끝이 윤곽 끝을 넘음)이면 보정이 꺼진다")
     func yawFadesOut() throws {
         let turned = try #require(RigBuilder.build(from:
-            SyntheticFace.landmarks(eyeMid: Vec2(960, 480), iod: 200, noseShift: -0.8)))
-        #expect(abs(turned.yaw) > 0.65)
+            SyntheticFace.landmarks(eyeMid: Vec2(960, 480), iod: 200, noseShift: -3)))
+        #expect(abs(turned.yaw) > 0.999)
         #expect(WarpPlanner.plan(rig: turned, params: BeautyParams(faceWidth: -1, eyeSize: 1)).isEmpty)
+    }
+
+    @Test("30° 안팎(yaw ≈ 0.8)에서는 보정이 그대로 걸린다 (D-018)")
+    func moderateYawKeepsFullStrength() throws {
+        let turned = try #require(RigBuilder.build(from:
+            SyntheticFace.landmarks(eyeMid: Vec2(960, 480), iod: 200, noseShift: -0.8)))
+        #expect(abs(turned.yaw) > 0.65 && abs(turned.yaw) < 0.95)
+        #expect(WarpPlanner.yawGain(turned.yaw) == 1)
+        #expect(!WarpPlanner.plan(rig: turned, params: BeautyParams(faceWidth: -1, eyeSize: 1)).isEmpty)
     }
 }
 

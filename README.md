@@ -28,7 +28,7 @@ Video calls have a way of catching you at your worst — tired eyes, a puffy jaw
 
 ---
 
-> **Status — Phase 0 (preview app).** The correction pipeline, preview app, presets and measurement tools are working. The **virtual camera** that lets Zoom / Meet / FaceTime pick "NoMakeUp Camera" is **Phase 1 and not built yet** — today you see the corrected image inside the NoMakeUp window only. See the [Roadmap](#-roadmap).
+> **Status — Phase 1 in progress.** The correction pipeline, preview app, presets and the **virtual camera "NoMakeUp Camera"** work (verified in Google Meet on macOS 27.2). The virtual camera needs a build signed with a **paid Apple Developer team**. Not yet: turning the real camera on only while a call app uses it, menu-bar mode. See the [Roadmap](#-roadmap).
 
 ---
 
@@ -79,7 +79,8 @@ open build/DerivedData/Build/Products/Release/NoMakeUp.app
 ```
 
 - Allow camera access on first launch.
-- The default build is ad-hoc signed, so macOS asks for camera permission again after every rebuild. To sign with your own team, copy `Support/Signing.local.xcconfig.example` to `Support/Signing.local.xcconfig` and set `DEVELOPMENT_TEAM` (that file is git-ignored).
+- The default build is ad-hoc signed: macOS asks for camera permission again after every rebuild, and the **virtual camera cannot be installed**. To sign with your own (paid) team, copy `Support/Signing.local.xcconfig.example` to `Support/Signing.local.xcconfig` and set `DEVELOPMENT_TEAM` (that file is git-ignored), then build with `-allowProvisioningUpdates`.
+- **Virtual camera:** run `scripts/install.sh` (build → copy to `/Applications` → launch), click **가상 카메라 설치** in the panel, allow the extension in System Settings → Privacy & Security → Extensions, relaunch the app, then pick **NoMakeUp Camera** in Meet / Zoom / FaceTime.
 - The `PATH=…` prefix avoids a known Xcode issue when MacPorts/Homebrew `rsync` shadows the system one.
 
 Run the tests and the benchmark:
@@ -141,7 +142,8 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/DECISIONS.md](doc
 - [x] Lip color and eye brightness
 - [x] Named presets + restore last values
 - [ ] Phase 0 sign-off on real faces — landmark p95, jitter, "natural at 50%" check ([docs/PHASE0.md](docs/PHASE0.md))
-- [ ] Phase 1 — CoreMediaIO camera extension ("NoMakeUp Camera") selectable in Zoom, Meet, FaceTime, Teams
+- [x] Phase 1 — CoreMediaIO camera extension ("NoMakeUp Camera"), verified in Google Meet
+- [ ] Phase 1 — camera on only while a call app uses it; check Zoom, FaceTime, Teams
 - [ ] Phase 2 — head-turn compensation polish, occlusion handling (hands, glasses)
 - [ ] Phase 3 — menu-bar UI, onboarding, Developer ID signing & notarization, DMG
 

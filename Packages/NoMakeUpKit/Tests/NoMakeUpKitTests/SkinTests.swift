@@ -23,6 +23,19 @@ private func skinImage(noise amplitude: Int) throws -> CVPixelBuffer {
 
 private func rgb(_ p: SIMD4<UInt8>) -> SIMD3<Float> { SIMD3(Float(p.z), Float(p.y), Float(p.x)) }
 
+// 확장 구역 시험용 색 (0~1 RGB). skinImage 의 피부색과 같은 값
+private let skinRGB = SIMD3<Float>(200, 160, 140) / 255
+private let grayRGB = SIMD3<Float>(repeating: 0.5)      // 회색 스웨터
+private let hairRGB = SIMD3<Float>(30, 25, 20) / 255    // 검은 머리카락
+private let wallRGB = SIMD3<Float>(240, 238, 232) / 255 // 흰 벽
+private let skinReference: SkinReference = {
+    let (luma, chroma) = SkinReference.components(skinRGB)
+    return SkinReference(luma: luma, chroma: chroma)
+}()
+/// 목 (턱 끝 아래) 과 핵심 이마 호보다 높은 이마
+private let neckPoint = rig.chin + rig.downAxis * (0.4 * iod)
+private let highForehead = eyeMid - rig.downAxis * (1.05 * iod)
+
 @Suite("피부 계획·마스크 (CPU 기준 구현)")
 struct SkinPlanTests {
     @Test("피부 슬라이더가 0 이거나 세기 0 이면 계획 없음")
@@ -48,10 +61,53 @@ struct SkinPlanTests {
         #expect(samples.contains { $0 > 0.05 && $0 < 0.95 })
     }
 
+    @Test("확장: 기준색이 없으면 목·높은 이마는 빠진다 (기존 동작)")
+    func extendedOffWithoutReference() throws {
+        let plan = try #require(SkinPlanner.plan(rig: rig, params: BeautyParams(skinBrightness: 1)))
+        #expect(plan.reference == nil)
+        #expect(plan.mask(at: neckPoint, color: skinRGB) == 0)
+        #expect(plan.mask(at: highForehead, color: skinRGB) == 0)
+    }
+
+    @Test("확장: 피부색이면 목·높은 이마가 들어오고, 회색 옷·검은 머리·흰 벽은 빠진다")
+    func extendedGate() throws {
+        var plan = try #require(SkinPlanner.plan(rig: rig, params: BeautyParams(skinBrightness: 1)))
+        plan.reference = skinReference
+        for point in [neckPoint, highForehead] {
+            #expect(plan.mask(at: point, color: skinRGB) > 0.99, "피부색 \(point)")
+            #expect(plan.mask(at: point, color: skinRGB * 0.6) > 0.99, "그늘진 피부 \(point)")
+            for other in [grayRGB, hairRGB, wallRGB] {
+                #expect(plan.mask(at: point, color: other) == 0, "\(other) at \(point)")
+            }
+        }
+        // 핵심 구역은 색과 무관하다 (D-010 그대로)
+        #expect(plan.mask(at: cheek, color: grayRGB) > 0.99)
+        // 눈·입술 구멍은 확장보다 우선
+        #expect(plan.mask(at: rig.leftEye.center, color: skinRGB) == 0)
+        // 목 구역 바깥(어깨 옆 배경)은 피부색이어도 0
+        #expect(plan.mask(at: rig.chin + rig.downAxis * (0.4 * iod) + rig.eyeAxis * (2 * iod), color: skinRGB) == 0)
+    }
+
+    @Test("기준색 측정: 균일한 피부 영상이면 그 색, 한 칸이 가려져도 중앙값이라 그대로")
+    func referenceSampler() throws {
+        let uniform = try skinImage(noise: 0)
+        let measured = try #require(SkinReferenceSampler.sample(uniform, rig: rig))
+        #expect(abs(measured.luma - skinReference.luma) < 0.003)
+        #expect(simd_length(measured.chroma - skinReference.chroma) < 0.005)
+
+        // 첫 번째 점(왼쪽 볼)만 검게 가린 영상
+        let blocked = SkinReferenceSampler.samplePoints(rig: rig)[0]
+        let occluded = try #require(PixelBufferFactory.make(width: 1280, height: 720) { x, y in
+            abs(Float(x) - blocked.x) < 10 && abs(Float(y) - blocked.y) < 10 ? (20, 20, 20, 255) : (140, 160, 200, 255)
+        })
+        let robust = try #require(SkinReferenceSampler.sample(occluded, rig: rig))
+        #expect(abs(robust.luma - skinReference.luma) < 0.003)
+    }
+
     @Test("GPU 구조체 크기가 셰이더와 같다")
     func uniformLayout() {
         #expect(MemoryLayout<GPUWarpUniforms>.stride == 56)
-        #expect(MemoryLayout<GPUSkinUniforms>.stride == 112)
+        #expect(MemoryLayout<GPUSkinUniforms>.stride == 176)
     }
 }
 
@@ -100,6 +156,36 @@ struct SkinRendererTests {
         #expect(after < before * 0.3, "볼 분산 \(before) → \(after)")
         let background = Vec2(100, 100)
         #expect(variance(output, around: background) == variance(source, around: background))
+    }
+
+    @Test("확장 GPU: 목 피부는 CPU 기준 색 연산과 같고, 아래 회색 옷은 그대로")
+    func extendedNeckOnGPU() throws {
+        let renderer = try WarpRenderer()
+        // 피부색 영상에 턱 끝 0.6 iod 아래부터 회색 옷 (턱 끝 y=560, 영상 높이 720)
+        let collar = rig.chin.y + 0.6 * iod
+        let source = try #require(PixelBufferFactory.make(width: 1280, height: 720) { _, y in
+            Float(y) >= collar ? (128, 128, 128, 255) : (140, 160, 200, 255)
+        })
+        let params = BeautyParams(skinBrightness: 1, skinTone: 1, skinRedness: -1)
+        var plan = try #require(SkinPlanner.plan(rig: rig, params: params))
+        plan.reference = skinReference
+        let (output, _) = try renderer.render(source, ops: [], skin: plan)
+
+        let original = rgb(PixelBufferFactory.pixel(source, x: Int(neckPoint.x), y: Int(neckPoint.y))) / 255
+        let expected = SkinColor.apply(original, mask: 1, brightness: 1, tone: 1, redness: -1) * 255
+        let got = rgb(PixelBufferFactory.pixel(output, x: Int(neckPoint.x), y: Int(neckPoint.y)))
+        #expect(simd_reduce_max(simd_abs(got - expected)) <= 2, "목 \(got) 기대 \(expected)")
+
+        let sweater = rig.chin + rig.downAxis * (0.75 * iod)
+        let sweaterDiff = rgb(PixelBufferFactory.pixel(output, x: Int(sweater.x), y: Int(sweater.y)))
+            - rgb(PixelBufferFactory.pixel(source, x: Int(sweater.x), y: Int(sweater.y)))
+        #expect(simd_reduce_max(simd_abs(sweaterDiff)) <= 1, "옷 변화 \(sweaterDiff)")
+
+        // 기준색 없이 그리면 목은 그대로 (확장이 꺼짐)
+        plan.reference = nil
+        let (plain, _) = try renderer.render(source, ops: [], skin: plan)
+        #expect(PixelBufferFactory.pixel(plain, x: Int(neckPoint.x), y: Int(neckPoint.y))
+                == PixelBufferFactory.pixel(source, x: Int(neckPoint.x), y: Int(neckPoint.y)))
     }
 
     @Test("변형과 함께: 피부 단계가 변형 결과를 망가뜨리지 않는다 (마스크 밖은 변형만 한 것과 같다)")

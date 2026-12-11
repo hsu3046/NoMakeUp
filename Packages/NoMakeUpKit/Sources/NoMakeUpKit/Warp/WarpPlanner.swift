@@ -145,9 +145,11 @@ public struct WarpTuning: Sendable, Equatable {
     public var maxMouthScale: Float = 0.15
     /// 입 크기 연산의 반경 = 입 반폭 × 이 값 (최소 0.3 iod).
     public var mouthScaleRadiusRatio: Float = 1.7
-    /// |yaw| 가 start 부터 줄기 시작해 end 에서 보정이 0 이 된다.
-    public var yawFadeStart: Float = 0.35
-    public var yawFadeEnd: Float = 0.65
+    /// |yaw| 가 start 부터 줄기 시작해 end 에서 보정이 0 이 된다 (D-018).
+    /// 실측상 0.35/0.65 는 약 12°~25° 라 30° 에서 보정이 꺼졌다. 30°(≈0.8) 에서도 턱선 점은 얼굴을 따라가고
+    /// 끝까지 올려도 일그러짐이 안 보여, 완전한 옆얼굴(≈1)에서만 끄는 안전장치로 둔다.
+    public var yawFadeStart: Float = 0.95
+    public var yawFadeEnd: Float = 1.0
 
     public init() {}
 }
@@ -195,14 +197,21 @@ public struct WarpOp: Sendable, Equatable {
 }
 
 public enum WarpPlanner {
+    /// 고개 돌림에 따른 형태 보정 배율 (1 = 그대로, 0 = 끔). HUD 표시도 이 함수를 쓴다.
+    public static func yawGain(_ yaw: Float, tuning: WarpTuning = WarpTuning()) -> Float {
+        let a = abs(yaw)
+        // 시작 ≥ 끝 (슬라이더로 맞붙인 경우) 은 계단: 0 으로 나누지 않는다
+        guard tuning.yawFadeEnd > tuning.yawFadeStart + 1e-4 else { return a < tuning.yawFadeStart ? 1 : 0 }
+        return 1 - smoothstep(tuning.yawFadeStart, tuning.yawFadeEnd, a)
+    }
+
     /// - Parameter strength: 0~1. 얼굴을 놓쳤다 찾을 때 서서히 넣고 빼는 데 쓴다.
     public static func plan(rig: FaceRig, params: BeautyParams, strength: Float = 1,
                             tuning: WarpTuning = WarpTuning()) -> [WarpOp] {
         let strength = clamp01(strength)
         guard strength > 0, !params.isShapeIdentity else { return [] }
 
-        let yawFade = 1 - smoothstep(tuning.yawFadeStart, tuning.yawFadeEnd, abs(rig.yaw))
-        let gain = strength * yawFade
+        let gain = strength * yawGain(rig.yaw, tuning: tuning)
         guard gain > 0 else { return [] }
 
         func slider(_ v: Float) -> Float { max(-1, min(1, v)) }

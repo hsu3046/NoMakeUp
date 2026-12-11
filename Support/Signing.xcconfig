@@ -1,13 +1,16 @@
-// NoMakeUp — 앱 서명 설정
+// NoMakeUp — 앱·카메라 확장 서명 설정
 //
-// 기본값은 ad-hoc 서명이라 누구나 바로 빌드할 수 있다.
-// (단 ad-hoc 은 빌드마다 서명이 바뀌어 macOS 가 카메라 권한을 다시 묻는다)
+// 기본값은 ad-hoc 서명이라 누구나 바로 빌드할 수 있다. 단 가상 카메라(시스템 확장)는 설치되지 않는다.
+// (ad-hoc 은 빌드마다 서명이 바뀌어 macOS 가 카메라 권한을 다시 묻는다)
 //
-// 자기 개발 팀으로 서명하려면 이 폴더에 Signing.local.xcconfig 를 만든다 (커밋하지 않음 — .gitignore).
-// 예시: Signing.local.xcconfig.example
+// 가상 카메라까지 쓰려면 유료 Apple Developer 팀으로 서명해야 한다.
+// 이 폴더에 Signing.local.xcconfig 를 만든다 (커밋하지 않음 — .gitignore). 예시: Signing.local.xcconfig.example
 
 CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
+// 앱 권한 파일. 팀 서명이면 local 에서 NoMakeUp-Team.entitlements 로 바꾼다 (확장 타깃은 자기 설정이 우선)
+NMU_APP_ENTITLEMENTS = Support/NoMakeUp.entitlements
+CODE_SIGN_ENTITLEMENTS = $(NMU_APP_ENTITLEMENTS)
 
 #include? "Signing.local.xcconfig"

@@ -22,6 +22,7 @@ struct ContentView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 32) { // 섹션 사이
+                    virtualCameraSection
                     presetSection
                     correctionSection
                     displaySection
@@ -84,6 +85,78 @@ struct ContentView: View {
         .padding(20)
         .frame(maxWidth: 420)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: 가상 카메라
+
+    private var virtualCameraSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("가상 카메라").font(.headline)
+            virtualCameraBody
+                .buttonStyle(PanelButtonStyle())
+        }
+        .task { controller.installer.refresh() }
+    }
+
+    @ViewBuilder
+    private var virtualCameraBody: some View {
+        let installer = controller.installer
+        switch installer.state {
+        case .checking:
+            Text("설치 상태를 확인하고 있습니다…").font(.callout).foregroundStyle(.secondary)
+        case .installing:
+            Text("설치를 요청하고 있습니다…").font(.callout).foregroundStyle(.secondary)
+        case .notInstalled:
+            Text("Google Meet·Zoom 등 통화 앱에 보정된 영상을 보내려면 가상 카메라를 설치해 주십시오.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button { installer.install() } label: {
+                Label("가상 카메라 설치", systemImage: "video.badge.plus")
+            }
+        case .needsApplicationsFolder:
+            Text("가상 카메라는 앱이 응용 프로그램 폴더에 있을 때만 설치할 수 있습니다. NoMakeUp 을 응용 프로그램 폴더로 옮긴 후 다시 실행해 주십시오.")
+                .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        case .awaitingApproval:
+            Text("시스템 설정 → 개인정보 보호 및 보안 → 확장 프로그램에서 NoMakeUp 의 카메라 확장을 허용해 주십시오.")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button { installer.openExtensionSettings() } label: {
+                    Label("시스템 설정 열기", systemImage: "gearshape")
+                }
+                Button { installer.refresh() } label: {
+                    Label("다시 확인", systemImage: "arrow.clockwise")
+                }
+                .fixedSize()
+            }
+        case .needsReboot:
+            Text("Mac 을 재시동한 후 사용할 수 있습니다.").font(.callout).foregroundStyle(.orange)
+        case .failed(let message):
+            Text(message).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Button { installer.install() } label: {
+                Label("다시 설치", systemImage: "arrow.clockwise")
+            }
+        case .installed:
+            switch controller.virtualCameraStatus {
+            case .sending:
+                Label("통화 앱의 카메라 목록에서 'NoMakeUp Camera' 를 선택해 주십시오.", systemImage: "checkmark.circle.fill")
+                    .font(.callout).foregroundStyle(.green).fixedSize(horizontal: false, vertical: true)
+            case .notFound where installer.installedDuringSession:
+                // 실행 중인 앱은 설치 뒤에 생긴 카메라 장치를 보지 못한다 → 다시 실행해야 연결된다
+                Label("설치가 완료되었습니다. 앱을 다시 실행하면 가상 카메라에 연결됩니다.", systemImage: "arrow.clockwise.circle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                Button { installer.relaunch() } label: {
+                    Label("앱 다시 실행", systemImage: "arrow.clockwise")
+                }
+            case .notFound:
+                Label("설치되었습니다. 카메라 확장 연결을 기다리고 있습니다.", systemImage: "hourglass")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .failed(let message):
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            Button { installer.install() } label: {
+                Label("다시 설치", systemImage: "arrow.clockwise")
+            }
+        }
     }
 
     // MARK: 조절
@@ -209,6 +282,9 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("표시").font(.headline)
             Toggle("좌우 반전 (미리보기에만 적용)", isOn: $controller.mirrorPreview)
+            Toggle("카메라 30fps 고정", isOn: $controller.lockFrameRate)
+            Text("끄면 어두운 곳에서 카메라가 15fps 로 내려가 통화 화면이 끊겨 보일 수 있습니다. 켜면 매끄럽지만 어두운 곳에서는 화면이 어두워질 수 있습니다 (밝기 슬라이더로 보완).")
+                .font(.caption).foregroundStyle(.secondary)
             if controller.devices.count > 1 {
                 Picker("카메라", selection: Binding(
                     get: { controller.selectedDeviceID ?? "" },
@@ -240,10 +316,15 @@ struct ContentView: View {
     private var measurementOptionsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("측정 옵션").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Toggle("랜드마크 비동기 (프레임이 Vision 을 기다리지 않음)", isOn: $controller.settings.asyncLandmarks)
             Picker("얼굴 찾기", selection: $controller.settings.redetectInterval) {
                 Text("매 프레임").tag(1)
                 Text("5프레임마다").tag(5)
                 Text("15프레임마다").tag(15)
+            }
+            Picker("Vision 입력", selection: $controller.settings.visionScale) {
+                Text("원본").tag(Float(1))
+                Text("절반 크기").tag(Float(0.5))
             }
             Picker("랜드마크", selection: $controller.settings.landmarkEveryNFrames) {
                 Text("매 프레임").tag(1)
@@ -258,6 +339,58 @@ struct ContentView: View {
             }
             Text("옵션을 변경한 후에는 아래의 '측정 초기화'로 이전 수치를 지워 주십시오.")
                 .font(.caption).foregroundStyle(.secondary)
+
+            YawFadeControls(tuning: $controller.settings.tuning)
+        }
+    }
+}
+
+/// 옆얼굴 형태 보정 감쇠 기준 (D-018 조정용). 값은 리그 yaw — 폭 비(넓은 쪽 ÷ 좁은 쪽)를 같이 보여 준다.
+/// 시작을 끝 위로 올리면 끝을 같이 밀어 올린다.
+private struct YawFadeControls: View {
+    @Binding var tuning: WarpTuning
+    private let defaults = WarpTuning()
+
+    private func ratio(_ yaw: Float) -> String {
+        let a = min(abs(yaw), 0.999)
+        return String(format: "%.2f · 폭 비 %.1f배", yaw, (1 + a) / (1 - a))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("옆얼굴 보정 (형태)").font(.callout.weight(.semibold)).padding(.top, 6)
+            row("줄기 시작", value: Binding(
+                get: { tuning.yawFadeStart },
+                set: { v in
+                    tuning.yawFadeStart = v
+                    if tuning.yawFadeEnd < v + 0.05 { tuning.yawFadeEnd = min(1, v + 0.05) }
+                }), range: 0.2...0.95)
+            row("0 이 되는 곳", value: Binding(
+                get: { tuning.yawFadeEnd },
+                set: { v in tuning.yawFadeEnd = max(v, min(1, tuning.yawFadeStart + 0.05)) }),
+                range: 0.25...1)
+            HStack {
+                Text("아래 HUD 의 '고개 돌림'·'형태 보정 세기'를 보며 고개를 돌려 맞춥니다. 1.00 = 완전 옆얼굴.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("기본값") {
+                    tuning.yawFadeStart = defaults.yawFadeStart
+                    tuning.yawFadeEnd = defaults.yawFadeEnd
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func row(_ title: String, value: Binding<Float>, range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).font(.callout)
+                Spacer()
+                Text(ratio(value.wrappedValue)).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Float($0) }),
+                   in: range)
         }
     }
 }
@@ -410,6 +543,8 @@ private struct MetricsPanel: View {
                     timingRow("평활·리그", m.rig, target: nil, limit: nil)
                     timingRow("GPU (변형·색)", m.gpu, target: 2, limit: 5)
                     timingRow("프레임 전체", m.total, target: 16, limit: 33)
+                    timingRow("캡처→도착 (카메라)", m.arrival, target: nil, limit: nil)
+                    timingRow("가상 카메라 전달", m.send, target: nil, limit: nil)
                     timingRow("캡처→출력", m.latency, target: nil, limit: nil)
                 }
                 .font(.callout.monospacedDigit())
@@ -422,6 +557,14 @@ private struct MetricsPanel: View {
                 valueRow("얼굴 검출률", m.faceRate.map { String(format: "%.0f%%", $0 * 100) }, color: nil)
                 valueRow("fps · 폐기", "\(m.fps.map { String(format: "%.1f", $0) } ?? "-") · \(m.droppedFrames)",
                          color: m.droppedFrames > 0 ? .orange : nil)
+                Divider()
+                // 옆얼굴 보정 기준을 정하기 위한 순간 값 (0.5초마다 갱신)
+                valueRow("고개 돌림 (폭 비)", m.pose.map { String(format: "%+.2f · %.1f배", $0.rigYaw, $0.widthRatio) },
+                         color: nil)
+                valueRow("Vision 각도", m.pose.flatMap { $0.engineYawDegrees }.map { String(format: "%+.0f°", $0) },
+                         color: nil)
+                valueRow("형태 보정 세기", m.pose.map { String(format: "%.0f%%", $0.shapeGain * 100) },
+                         color: m.pose.map { $0.shapeGain > 0.99 ? .green : ($0.shapeGain > 0.01 ? .orange : .red) })
                 Text("떨림 수치는 얼굴을 움직이지 않은 상태에서 확인해 주십시오 (눈 사이 거리 대비 %).")
                     .font(.caption).foregroundStyle(.secondary)
             } else {
