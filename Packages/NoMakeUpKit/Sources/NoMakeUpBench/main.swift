@@ -68,20 +68,25 @@ func runSynthetic() throws {
     var allBoth = allShape
     allBoth.skinSmooth = 1; allBoth.skinBrightness = 0.5; allBoth.skinTone = 0.5; allBoth.skinRedness = -0.5
     allBoth.lipColor = 1; allBoth.eyeBrightness = 1
-    let cases: [(String, BeautyParams)] = [
-        ("보정 없음 (복사만)", BeautyParams()),
-        ("얼굴 폭 -100", BeautyParams(faceWidth: -1)),
-        ("눈 +100", BeautyParams(eyeSize: 1)),
-        ("얼굴 폭 -100 + 눈 +100", BeautyParams(faceWidth: -1, eyeSize: 1)),
-        ("형태 전부 극단", allShape),
-        ("피부만 (스무딩 100)", BeautyParams(skinSmooth: 1)),
-        ("입술·눈 색만", BeautyParams(lipColor: 1, eyeBrightness: 1)),
-        ("형태 + 피부 + 부위 색 전부", allBoth),
+    // 확장(목·높은 이마)은 기준색이 있을 때만 켜진다. 측정에서는 고정 기준색으로 켠다
+    let cases: [(String, BeautyParams, Bool)] = [
+        ("보정 없음 (복사만)", BeautyParams(), false),
+        ("얼굴 폭 -100", BeautyParams(faceWidth: -1), false),
+        ("눈 +100", BeautyParams(eyeSize: 1), false),
+        ("얼굴 폭 -100 + 눈 +100", BeautyParams(faceWidth: -1, eyeSize: 1), false),
+        ("형태 전부 극단", allShape, false),
+        ("피부만 (스무딩 100)", BeautyParams(skinSmooth: 1), false),
+        ("피부만 + 목·이마 확장", BeautyParams(skinSmooth: 1), true),
+        ("입술·눈 색만", BeautyParams(lipColor: 1, eyeBrightness: 1), false),
+        ("형태 + 피부 + 부위 색 전부", allBoth, false),
+        ("전부 + 목·이마 확장", allBoth, true),
     ]
+    let reference = SkinReference(luma: 0.6, chroma: SIMD2(-0.08, 0.12))
     print("합성 1920×1080, 눈 사이 230px, 각 300회\n")
-    for (name, params) in cases {
+    for (name, params, extended) in cases {
         let ops = WarpPlanner.plan(rig: rig, params: params)
-        let skin = SkinPlanner.plan(rig: rig, params: params)
+        var skin = SkinPlanner.plan(rig: rig, params: params)
+        if extended { skin?.reference = reference }
         let features = FeatureColorPlanner.plan(rig: rig, params: params)
         var gpu = RollingStat(), wall = RollingStat()
         for i in 0..<330 {
@@ -93,6 +98,17 @@ func runSynthetic() throws {
                      (features == nil ? "    " : " + 색") as NSString,
                      gpu.percentile(0.5)!, gpu.percentile(0.95)!, wall.percentile(0.5)!, wall.percentile(0.95)!))
     }
+
+    // 피부 기준색 측정 (CPU, 프레임마다)
+    var sampling = RollingStat()
+    let sampleClock = ContinuousClock()
+    for i in 0..<330 {
+        let start = sampleClock.now
+        _ = SkinReferenceSampler.sample(frame, rig: rig)
+        let elapsed = sampleClock.now - start
+        if i >= 30 { sampling.add(Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000) }
+    }
+    print(String(format: "\n피부 기준색 측정 (CPU) p50 %.3f p95 %.3f ms", sampling.percentile(0.5)!, sampling.percentile(0.95)!))
 
     // Vision 호출 자체의 바닥 비용 (얼굴 없음 → 얼굴 찾기만 하고 끝난다)
     let provider = VisionLandmarkProvider()

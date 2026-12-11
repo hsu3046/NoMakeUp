@@ -54,6 +54,8 @@ public final class FacePipeline: @unchecked Sendable {
     private var lastRig: FaceRig?
     private var lastLandmarks: [Vec2] = []
     private var presence: Float = 0
+    /// 볼에서 잰 피부 기준색 (프레임 사이 평활). 얼굴을 놓치면 비운다.
+    private var skinReference: SkinReference?
     private var lastTime: Double?
     private var lastProcessedFrameTime: Double?
 
@@ -71,6 +73,7 @@ public final class FacePipeline: @unchecked Sendable {
         lastLandmarks = []
         presence = 0
         lastTime = nil
+        skinReference = nil
         metrics.reset()
     }
 
@@ -130,6 +133,7 @@ public final class FacePipeline: @unchecked Sendable {
         if presence == 0 && !faceVisible {
             lastRig = nil
             lastLandmarks = []
+            skinReference = nil
         }
 
         // 4) 변형·피부·부위 색 계획
@@ -139,6 +143,13 @@ public final class FacePipeline: @unchecked Sendable {
         if s.correctionEnabled, let rig = lastRig {
             ops = WarpPlanner.plan(rig: rig, params: s.params, strength: presence, tuning: s.tuning)
             skin = SkinPlanner.plan(rig: rig, params: s.params, strength: presence, tuning: s.skinTuning)
+            if skin != nil {
+                // 목·높은 이마 구역의 피부색 관문 기준 (D-015). 볼에서 재고 프레임 사이 평활
+                if let sampled = SkinReferenceSampler.sample(pixelBuffer, rig: rig) {
+                    skinReference = skinReference.map { $0.blended(toward: sampled, amount: 0.2) } ?? sampled
+                }
+                skin?.reference = skinReference
+            }
             features = FeatureColorPlanner.plan(rig: rig, params: s.params, strength: presence, tuning: s.featureTuning)
         }
         timings.rigMs = (clock.now - rigStart).milliseconds

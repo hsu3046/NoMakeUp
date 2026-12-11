@@ -1,4 +1,4 @@
-// 피부 보정 셰이더 (1/4 해상도 준비 단계). 수식은 SkinPlan.mask(at:)·SkinColor.apply 와 같아야 한다.
+// 피부 보정 셰이더 (1/4 해상도 준비 단계). 수식은 SkinPlan.mask(at:color:)·SkinGate.value·SkinColor.apply 와 같아야 한다.
 //
 // 가이드 필터 (He et al., 자기 자신을 안내 영상으로, 채널별):
 //   mean = box(I), corr = box(I²), var = corr − mean²
@@ -39,7 +39,32 @@ enum SkinShaderSource {
         uint4 regionA;        // 얼굴 (시작, 개수), 구멍1
         uint4 regionB;        // 구멍2, 구멍3
         uint4 regionC;        // 눈썹1, 눈썹2
+        uint4 regionD;        // 확장 얼굴, 목
+        float4 gateA;         // chromaLow, chromaHigh, darkLow, darkHigh
+        float4 gateB;         // brightLow, brightHigh, extendedFeather, 기준 밝기 (0 이면 확장 꺼짐)
+        float2 refChroma;     // 기준 색 방향 (Cb, Cr) / Y
+        float2 pad3;
     };
+
+    // (Y, (Cb, Cr) / Y). SkinReference.components 와 같은 수식
+    static float3 skinYC(float3 c) {
+        float y = dot(c, float3(0.299, 0.587, 0.114));
+        float cb = (c.b - y) * 0.564;
+        float cr = (c.r - y) * 0.713;
+        return float3(y, float2(cb, cr) / max(y, 0.05));
+    }
+
+    // 확장 구역의 피부색 관문. SkinGate.value 와 같은 수식
+    static float skinGate(float3 c, constant SkinUniforms& u) {
+        float refY = u.gateB.w;
+        if (refY <= 0.0) { return 0.0; }
+        float3 yc = skinYC(max(c, 0.0));
+        float relative = length(yc.yz - u.refChroma) / max(length(u.refChroma), 0.05);
+        float g = 1.0 - smoothstep(u.gateA.x, u.gateA.y, relative);
+        g *= smoothstep(u.gateA.z * refY, u.gateA.w * refY, yc.x);
+        g *= 1.0 - smoothstep(u.gateB.x * refY, u.gateB.y * refY, yc.x);
+        return g;
+    }
 
     static float sdPolygon(float2 p, constant float2* v, uint start, uint count) {
         float2 d0 = p - v[start];
@@ -74,9 +99,17 @@ enum SkinShaderSource {
         return sqrt(d);
     }
 
-    static float skinMaskAt(float2 p, constant SkinUniforms& u, constant float2* pts) {
+    static float skinMaskAt(float2 p, float3 color, constant SkinUniforms& u, constant float2* pts) {
         if (any(p < u.boundsMin) || any(p > u.boundsMax) || u.regionA.y < 3) { return 0.0; }
         float m = smoothstep(0.0, u.feather, -sdPolygon(p, pts, u.regionA.x, u.regionA.y));
+        if (m < 1.0 && u.gateB.w > 0.0 && u.regionD.y >= 3 && u.regionD.w >= 3) {
+            float f = u.gateB.z;
+            float inExtended = max(smoothstep(0.0, f, -sdPolygon(p, pts, u.regionD.x, u.regionD.y)),
+                                   smoothstep(0.0, f, -sdPolygon(p, pts, u.regionD.z, u.regionD.w)));
+            if (inExtended > 0.0) {
+                m = max(m, inExtended * skinGate(color, u));
+            }
+        }
         if (m <= 0.0) { return 0.0; }
         uint2 holes[3] = { u.regionA.zw, u.regionB.xy, u.regionB.zw };
         for (int h = 0; h < 3; h++) {
@@ -134,7 +167,7 @@ enum SkinShaderSource {
             color += src.sample(linearSampler, (center + offset) / u.size).rgb;
         }
         color *= 0.25;
-        float m = skinMaskAt(center, u, pts);
+        float m = skinMaskAt(center, color, u, pts);
         t0.write(float4(color, m), gid);
         t1.write(float4(color * color, 0.0), gid);
     }
