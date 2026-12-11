@@ -100,3 +100,39 @@ struct JitterMeterSpacingTests {
         #expect(abs(va - vb) < 1e-6)
     }
 }
+
+@Suite("떨림 측정 — 잡음 추정은 간격에 무관")
+struct JitterMeterNoiseTests {
+    /// 같은 잡음(축당 σ = 1% iod)을 고른 간격과 1·2 프레임 간격에서 재면 같은 값이 나와야 한다.
+    @Test("백색 잡음의 떨림 추정이 고르지 않은 간격에서 부풀지 않는다")
+    func unevenSpacingDoesNotInflateNoise() throws {
+        var rng = SplitMix(seed: 7)
+        func run(_ frameOf: (Int) -> Int) -> Double? {
+            var m = JitterMeter()
+            for i in 0..<4000 {
+                let p = Vec2(50 + rng.gaussian(), 50 + rng.gaussian())
+                m.add([p], iod: 100, time: Double(frameOf(i)) / 30)
+            }
+            return m.percentOfIOD
+        }
+        let even = try #require(run { $0 })
+        let uneven = try #require(run { $0 + $0 / 2 }) // 간격 1,2,1,2…
+        #expect(abs(even - 1) < 0.15, "고른 간격: σ ≈ 1%")
+        #expect(abs(uneven - even) / even < 0.08, "간격이 달라도 같은 잡음이면 같은 값 (\(even) vs \(uneven))")
+    }
+}
+
+/// 테스트용 결정적 난수 (Box–Muller 정규분포)
+private struct SplitMix {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+    mutating func uniform() -> Float { Float(next() >> 40) / Float(1 << 24) + 1e-7 }
+    mutating func gaussian() -> Float { sqrt(-2 * log(uniform())) * cos(2 * .pi * uniform()) }
+}

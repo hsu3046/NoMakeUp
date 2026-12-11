@@ -46,7 +46,8 @@ public struct RollingStat: Sendable {
 ///
 /// 표본 간격이 고르지 않을 때(랜드마크 비동기에서 결과가 2프레임 만에 오는 경우)는 시각을 넘긴다:
 /// 나눗셈 차분 h·[(p2−p1)/h2 − (p1−p0)/h1] (h = 두 간격 평균) 으로 바꿔 등속 움직임이 계속 0 이 되게 한다.
-/// 간격이 같으면 p2 − 2p1 + p0 과 똑같다.
+/// 간격이 같으면 p2 − 2p1 + p0 과 똑같다. 가중치가 바뀌면 백색 잡음 증폭(Σw² = 6 이 기준)도 바뀌므로
+/// 표본마다 6/Σw² 를 곱해 잡음 추정이 간격에 따라 부풀지 않게 한다 (1·2 프레임 간격이면 그대로 두면 σ 가 ~15% 커진다).
 public struct JitterMeter: Sendable {
     private var history: [[Vec2]] = []
     private var times: [Double?] = []
@@ -72,7 +73,8 @@ public struct JitterMeter: Sendable {
         for i in normalized.indices {
             sum += simd_length_squared(w.z * history[2][i] + w.y * history[1][i] + w.x * history[0][i])
         }
-        stat.add(Double(sum / Float(normalized.count)))
+        let noiseGain = (w.x * w.x + w.y * w.y + w.z * w.z) / 6
+        stat.add(Double(sum / Float(normalized.count) / noiseGain))
     }
 
     public mutating func reset() { history.removeAll(); times.removeAll() }
